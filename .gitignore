@@ -1,0 +1,36 @@
+# File: .gitignore
+# Authors: TriCore Group 17 (CSC14120 - VNU-HCMUS)
+# Purpose: Git ignore configuration for build binaries, images, and experiment caches
+
+# Executables & object files
+stitch
+stitch.exe
+*.o
+*.obj
+*.exe
+*.lib
+*.exp
+*.pdb
+*.ilk
+
+# Visual Studio / IDE caches
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+
+# Python / Jupyter caches
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Heavy data, test outputs and images
+results/stitched/*
+!results/stitched/.gitkeep
+data/benchmark/*
+!data/benchmark/.gitkeep
+
+# OS generated files
+.DS_Store
+Thumbs.db
