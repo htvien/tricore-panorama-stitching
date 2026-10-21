@@ -1,7 +1,6 @@
 # File: Makefile
-# Authors: TriCore Group 17 (CSC14120 - VNU-HCMUS)
-# External sources adapted from: none
-# Purpose: Makefile to build the panorama stitcher executable using nvcc
+# Tác giả: Nhóm 17 - TriCore
+# Mục đích: Makefile dùng biên dịch chương trình ghép ảnh panorama bằng nvcc
 
 NVCC ?= nvcc
 NVCCFLAGS ?= -O2 -std=c++17 -Iinclude -Isrc -Wno-deprecated-gpu-targets

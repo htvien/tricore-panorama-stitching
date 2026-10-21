@@ -1,7 +1,7 @@
 // File: eval_homography.cpp
-// Authors: <TODO: member names>
-// External sources adapted from: none
-// Purpose: Implementation of homography error calculation and file I/O for synthetic validation
+// Tác giả: Nhóm 17 - TriCore
+// Nguồn tham khảo bên ngoài: Không
+// Mục đích: Cài đặt tính toán sai số homography và đọc/ghi tập tin phục vụ kiểm thử dữ liệu tổng hợp
 
 #include "eval_homography.h"
 #include <fstream>
@@ -20,7 +20,7 @@ HomographyEvalResult evaluate_homography(const Homography& H_est, const Homograp
         return result;
     }
 
-    // 1. Evaluate on 4 image corners
+    // 1. Đánh giá sai số trên 4 góc của ảnh
     const double corners[4][2] = {
         {0.0, 0.0},
         {static_cast<double>(width), 0.0},
@@ -49,7 +49,7 @@ HomographyEvalResult evaluate_homography(const Homography& H_est, const Homograp
     result.mean_corner_error_px = total_corner_err / 4.0;
     result.max_corner_error_px  = max_corner_err;
 
-    // 2. Evaluate on 10x10 interior grid
+    // 2. Đánh giá sai số trên lưới 10x10 điểm bên trong ảnh
     const int grid_steps = 10;
     double total_grid_err = 0.0;
     int point_count = 0;
@@ -91,7 +91,7 @@ bool load_homography_file(const std::string& filepath, Homography& H) {
         }
     }
 
-    // Normalize so H[8] == 1.0 if possible
+    // Chuẩn hóa sao cho phần tử H[8] == 1.0 nếu có thể
     if (std::abs(H.h[8]) > 1e-12) {
         double scale = 1.0 / H.h[8];
         for (int i = 0; i < 9; ++i) {

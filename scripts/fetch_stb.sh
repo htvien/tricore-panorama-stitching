@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # File: scripts/fetch_stb.sh
+# Tác giả: Nhóm 17 - TriCore
+# Mục đích: Tải các thư viện header đơn stb_image.h và stb_image_write.h từ kho lưu trữ chính thức
 
 set -e
 

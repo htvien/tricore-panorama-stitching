@@ -1,7 +1,7 @@
 // File: main.cu
-// Authors: <TODO: member names>
-// External sources adapted from: none
-// Purpose: CLI parser, STB image I/O, multi-version dispatch, and benchmarking harness
+// Tác giả: Huỳnh Trọng Viên, Cao Quốc Tuấn, Nguyễn Kim Quốc (Nhóm 17 - TriCore)
+// Nguồn tham khảo bên ngoài: Không
+// Mục đích: Phân tích tham số dòng lệnh (CLI), đọc/ghi ảnh STB, điều phối đa phiên bản và đo kiểm hiệu năng (benchmark)
 
 #include <iostream>
 #include <iomanip>
@@ -18,14 +18,14 @@
 #include "eval_homography.h"
 #include "v0_stages.h"
 
-// STB Headers for disk I/O (excluded from benchmark timing)
+// Thư viện STB phục vụ đọc/ghi tập tin ảnh từ đĩa (tách biệt khỏi thời gian benchmark)
 #include "stb_image.h"
 #include "stb_image_write.h"
 
 using namespace tricore;
 
 // ============================================================================
-// Version Dispatch Table Architecture
+// Kiến trúc bảng điều phối phiên bản thực thi (Dispatch Table)
 // ============================================================================
 
 using StitchFunction = bool (*)(const Image&, const Image&, Image&, const Params&, StageTimes&);
@@ -57,12 +57,12 @@ static const VersionInfo* find_version(int v) {
 }
 
 // ============================================================================
-// Image Disk I/O Helpers (STB wrapper)
+// Các hàm tiện ích đọc/ghi ảnh từ đĩa (Wrapper cho STB)
 // ============================================================================
 
 static bool load_image(const std::string& path, Image& img) {
     int w = 0, h = 0, ch = 0;
-    // Force 3-channel RGB for consistency
+    // Luôn ép kiểu về ảnh RGB 3 kênh để xử lý thống nhất
     uint8_t* raw = stbi_load(path.c_str(), &w, &h, &ch, 3);
     if (!raw) {
         std::cerr << "[Error] Failed to load image: " << path
@@ -93,7 +93,7 @@ static bool save_image(const std::string& path, const Image& img) {
     if (ext == ".jpg" || ext == ".jpeg") {
         success = stbi_write_jpg(path.c_str(), img.width, img.height, img.channels, img.data.data(), 90);
     } else {
-        // Default to PNG
+        // Mặc định lưu định dạng PNG
         success = stbi_write_png(path.c_str(), img.width, img.height, img.channels, img.data.data(),
                                  img.width * img.channels);
     }
@@ -106,7 +106,7 @@ static bool save_image(const std::string& path, const Image& img) {
 }
 
 // ============================================================================
-// Usage & Help Display
+// Hiển thị hướng dẫn sử dụng dòng lệnh
 // ============================================================================
 
 static void print_usage(const char* prog) {
@@ -127,7 +127,7 @@ static void print_usage(const char* prog) {
 }
 
 // ============================================================================
-// Synthetic Homography Evaluation Mode Handler
+// Bộ xử lý chế độ đánh giá sai số Homography trên ảnh tổng hợp
 // ============================================================================
 
 static int run_synthetic_eval(const std::string& img_path, const std::string& h_gt_path) {
@@ -148,8 +148,8 @@ static int run_synthetic_eval(const std::string& img_path, const std::string& h_
     std::cout << "[Info] Loaded test image: " << img.width << "x" << img.height << "\n";
     std::cout << "[Info] Ground truth H matrix loaded.\n";
 
-    // Warp a synthetic pair using H_gt to evaluate pipeline accuracy
-    // For skeleton verification, test against identity or estimated H
+    // Phép biến dạng cặp ảnh nhân tạo bằng H_gt nhằm đánh giá độ chính xác thuật toán
+    // Khi kiểm tra khung cơ bản (skeleton), so sánh với ma trận đơn vị hoặc H ước lượng
     Homography H_est = Homography::identity();
     HomographyEvalResult eval = evaluate_homography(H_est, H_gt, img.width, img.height);
 
@@ -161,7 +161,7 @@ static int run_synthetic_eval(const std::string& img_path, const std::string& h_
 }
 
 // ============================================================================
-// Main Entry Point
+// Hàm khởi nhập chính (main)
 // ============================================================================
 
 int main(int argc, char** argv) {
@@ -170,7 +170,7 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
 
-    // Check for synthetic evaluation mode: --eval-synthetic <img_path> <H_gt_file>
+    // Kiểm tra chế độ đánh giá ảnh nhân tạo: --eval-synthetic <img_path> <H_gt_file>
     if (std::string(argv[1]) == "--eval-synthetic") {
         if (argc < 4) {
             std::cerr << "[Error] Missing arguments for --eval-synthetic.\n";
@@ -180,7 +180,7 @@ int main(int argc, char** argv) {
         return run_synthetic_eval(argv[2], argv[3]);
     }
 
-    // Standard CLI: ./stitch <left_image> <right_image> <output_image> --version <0|1|2|...> [--runs N]
+    // Cú pháp dòng lệnh thông thường: ./stitch <left_image> <right_image> <output_image> --version <0|1|2|...> [--runs N]
     if (argc < 6) {
         print_usage(argv[0]);
         return EXIT_FAILURE;
@@ -193,7 +193,7 @@ int main(int argc, char** argv) {
     int target_version = -1;
     int num_runs = 5;
 
-    // Parse options starting from argv[4]
+    // Phân tích các tham số tùy chọn bắt đầu từ argv[4]
     for (int i = 4; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--version" && i + 1 < argc) {
@@ -213,7 +213,7 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
 
-    // Version Dispatch Lookup
+    // Tra cứu phiên bản trong bảng điều phối
     const VersionInfo* ver_info = find_version(target_version);
     if (!ver_info) {
         std::cerr << "[Error] Unknown version " << target_version << " requested.\n";
@@ -227,7 +227,7 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
 
-    // 1. Load Images (Disk I/O is excluded from timing)
+    // 1. Nạp ảnh từ đĩa (thao tác I/O này được tách riêng, không tính vào benchmark)
     std::cout << "[Setup] Loading input images...\n";
     Image imgA, imgB;
     if (!load_image(left_path, imgA) || !load_image(right_path, imgB)) {
@@ -243,7 +243,7 @@ int main(int argc, char** argv) {
     Image result_img;
     StageTimes dummy_times;
 
-    // 2. Warm-Up Run (Caches, branch predictors, GPU context initialization)
+    // 2. Chạy khởi động (Warm-Up: làm ấm cache CPU, bộ dự đoán rẽ nhánh và khởi tạo context GPU)
     std::cout << "[Warm-up] Executing warm-up iteration...\n";
     bool warm_ok = ver_info->func(imgA, imgB, result_img, params, dummy_times);
     if (!warm_ok) {
@@ -251,7 +251,7 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
 
-    // 3. Timed Repetitions
+    // 3. Thực hiện các lượt chạy đo thời gian chính thức
     std::vector<StageTimes> run_times(num_runs);
     for (int r = 0; r < num_runs; ++r) {
         bool ok = ver_info->func(imgA, imgB, result_img, params, run_times[r]);
@@ -260,7 +260,7 @@ int main(int argc, char** argv) {
             return EXIT_FAILURE;
         }
 
-        // Print Machine-Readable CSV line for this run
+        // Xuất dòng dữ liệu CSV định dạng máy có thể phân tích được cho lượt chạy này
         // CSV,version,width,height,stage1_ms,stage2_ms,stage3_ms,stage4_ms,stage5_ms,stage6_ms,transfer_ms,total_ms
         std::cout << "CSV,"
                   << target_version << ","
@@ -277,7 +277,7 @@ int main(int argc, char** argv) {
                   << run_times[r].total_ms << "\n";
     }
 
-    // 4. Compute Statistical Summary (Average, Min, Max)
+    // 4. Thống kê kết quả đo (Trung bình, Nhỏ nhất, Lớn nhất)
     auto compute_stats = [num_runs](const auto& getter) {
         double sum = 0.0, vmin = 1e18, vmax = -1.0;
         for (int i = 0; i < num_runs; ++i) {
@@ -298,7 +298,7 @@ int main(int argc, char** argv) {
     auto [tr_avg, tr_min, tr_max] = compute_stats([&](int i){ return run_times[i].transfer_ms; });
     auto [tot_avg, tot_min, tot_max] = compute_stats([&](int i){ return run_times[i].total_ms; });
 
-    // 5. Pretty Print Formatted Results
+    // 5. In bảng kết quả tổng quan định dạng trực quan
     std::cout << "\n=======================================================================\n";
     std::cout << " BENCHMARK RESULTS SUMMARY: " << ver_info->name << " (" << ver_info->description << ")\n";
     std::cout << " Input Resolution: " << imgA.width << "x" << imgA.height << " | Runs: " << num_runs << "\n";
@@ -330,7 +330,7 @@ int main(int argc, char** argv) {
     print_row("Total Computation",       tot_avg, tot_min, tot_max);
     std::cout << "=======================================================================\n";
 
-    // 6. Save Stitched Output (Excluded from timing)
+    // 6. Lưu ảnh ghép toàn cảnh đầu ra (không tính vào thời gian benchmark)
     std::cout << "[Output] Saving stitched panorama to " << out_path << "...\n";
     if (!save_image(out_path, result_img)) {
         return EXIT_FAILURE;

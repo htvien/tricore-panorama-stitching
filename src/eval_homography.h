@@ -1,7 +1,7 @@
 // File: eval_homography.h
-// Authors: <TODO: member names>
-// External sources adapted from: none
-// Purpose: Homography evaluation against ground truth on synthetic and benchmark pairs
+// Tác giả: Nhóm 17 - TriCore
+// Nguồn tham khảo bên ngoài: Không
+// Mục đích: Đánh giá độ chính xác ma trận homography so với ground truth trên tập ảnh tổng hợp và benchmark
 
 #pragma once
 
@@ -18,23 +18,23 @@ struct HomographyEvalResult {
 };
 
 /**
- * @brief Computes reprojection error of estimated H against ground-truth H across corners and grid.
- * @param H_est Estimated homography matrix.
- * @param H_gt Ground-truth homography matrix.
- * @param width Image width in pixels.
- * @param height Image height in pixels.
- * @return HomographyEvalResult containing average corner error, max corner error, and grid error.
+ * @brief Tính sai số tái chiếu của ma trận H ước lượng so với ground-truth H trên 4 góc ảnh và lưới nội suy.
+ * @param H_est Ma trận homography ước lượng được.
+ * @param H_gt Ma trận homography chuẩn thực tế (ground truth).
+ * @param width Chiều rộng ảnh theo pixel.
+ * @param height Chiều cao ảnh theo pixel.
+ * @return HomographyEvalResult chứa sai số góc trung bình, sai số góc lớn nhất và sai số lưới điểm.
  */
 HomographyEvalResult evaluate_homography(const Homography& H_est, const Homography& H_gt,
                                          int width, int height);
 
 /**
- * @brief Loads a 3x3 homography matrix from a plain text file (9 whitespace-separated floats).
+ * @brief Đọc ma trận homography 3x3 từ tập tin văn bản thuần (gồm 9 số thực phân tách bằng khoảng trắng).
  */
 bool load_homography_file(const std::string& filepath, Homography& H);
 
 /**
- * @brief Saves a 3x3 homography matrix to a text file in 3x3 format.
+ * @brief Ghi ma trận homography 3x3 vào tập tin văn bản theo định dạng lưới 3 dòng x 3 cột.
  */
 bool save_homography_file(const std::string& filepath, const Homography& H);
 

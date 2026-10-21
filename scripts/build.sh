@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # File: scripts/build.sh
-# Authors: TriCore Group 17 (CSC14120 - VNU-HCMUS)
-# External sources adapted from: none
-# Purpose: Compiles all project sources using nvcc into the 'stitch' binary
+# Tác giả: Nhóm 17 TriCore (Cao Quốc Tuấn, Nguyễn Kim Quốc, Huỳnh Trọng Viên)
+# Mục đích: Biên dịch mã nguồn thành file thực thi 'stitch'
 
 set -e
 
@@ -14,13 +13,13 @@ echo "====================================================="
 echo " TriCore Panorama Stitching - Build Script"
 echo "====================================================="
 
-# Ensure stb headers are available
+# Đảm bảo các thư viện header của stb đã sẵn sàng
 if [ ! -f "include/stb_image.h" ] || [ ! -f "include/stb_image_write.h" ]; then
     echo "[Build] stb headers missing. Downloading..."
     bash scripts/fetch_stb.sh
 fi
 
-# Check for nvcc compiler
+# Kiểm tra trình biên dịch nvcc trong hệ thống
 if ! command -v nvcc &> /dev/null; then
     echo "[Error] 'nvcc' not found in PATH."
     echo "Please ensure CUDA Toolkit is installed and in your environment PATH."

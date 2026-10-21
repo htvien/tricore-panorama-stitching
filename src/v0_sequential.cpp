@@ -1,7 +1,5 @@
 // File: v0_sequential.cpp
-// Authors: <TODO: member names>
-// External sources adapted from: none
-// Purpose: Orchestration of the 6 sequential pipeline stages with per-stage timing
+// Mục đích: Điều phối 6 giai đoạn của đường ống xử lý tuần tự kèm đo thời gian chi tiết từng bước
 
 #include "versions.h"
 #include "v0_stages.h"
@@ -18,11 +16,11 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
         return false;
     }
 
-    // Reset timing structure
+    // Đặt lại cấu trúc lưu thông số thời gian
     times = StageTimes{};
-    times.transfer_ms = 0.0; // V0 runs entirely on CPU: zero transfer overhead
+    times.transfer_ms = 0.0; // V0 chạy hoàn toàn trên CPU: chi phí truyền dữ liệu bằng 0
 
-    // Intermediate stage buffers (per-image to enable concurrent streaming in CUDA V1/V2)
+    // Bộ đệm trung gian giữa các giai đoạn (tách riêng từng ảnh để hỗ trợ nạp dữ liệu song song trong CUDA V1/V2)
     Image grayA, grayB;
     Image blurA, blurB;
     std::vector<Keypoint> kptsA, kptsB;
@@ -32,7 +30,7 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
     std::vector<int> inliers;
 
     // ========================================================================
-    // Stage 1: Grayscale Conversion + Separable Gaussian Blur
+    // Giai đoạn 1: Chuyển ảnh xám + Làm mờ Gauss khả tách
     // ========================================================================
     auto t1_start = Clock::now();
     to_gray(A, grayA);
@@ -44,7 +42,7 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
     times.stage1_gray_blur_ms = std::chrono::duration<double, std::milli>(t1_end - t1_start).count();
 
     // ========================================================================
-    // Stage 2: Keypoint Detection (Harris / FAST + NMS + Top-K)
+    // Giai đoạn 2: Phát hiện điểm đặc trưng (Harris / FAST + NMS + Top-K)
     // ========================================================================
     auto t2_start = Clock::now();
     detect_keypoints(blurA, kptsA, params);
@@ -53,7 +51,7 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
     times.stage2_keypoint_ms = std::chrono::duration<double, std::milli>(t2_end - t2_start).count();
 
     // ========================================================================
-    // Stage 3: Feature Descriptor Computation (BRIEF / ORB 256-bit)
+    // Giai đoạn 3: Tính toán vector mô tả đặc trưng (BRIEF / ORB 256-bit)
     // ========================================================================
     auto t3_start = Clock::now();
     compute_descriptors(blurA, kptsA, descA, params);
@@ -62,7 +60,7 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
     times.stage3_descriptor_ms = std::chrono::duration<double, std::milli>(t3_end - t3_start).count();
 
     // ========================================================================
-    // Stage 4: Feature Matching (Hamming Distance + Lowe Ratio Test)
+    // Giai đoạn 4: So khớp điểm đặc trưng (Khoảng cách Hamming + Kiểm định tỉ số Lowe)
     // ========================================================================
     auto t4_start = Clock::now();
     match_descriptors(descA, descB, matches, params);
@@ -70,7 +68,7 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
     times.stage4_matching_ms = std::chrono::duration<double, std::milli>(t4_end - t4_start).count();
 
     // ========================================================================
-    // Stage 5: Homography Estimation (RANSAC with 4-Point DLT)
+    // Giai đoạn 5: Ước lượng ma trận Homography (RANSAC kết hợp 4-Point DLT)
     // ========================================================================
     auto t5_start = Clock::now();
     bool ransac_ok = estimate_homography_ransac(kptsA, kptsB, matches, H, inliers, params);
@@ -83,14 +81,14 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
     }
 
     // ========================================================================
-    // Stage 6: Canvas Inverse Warping & Feathering Blend
+    // Giai đoạn 6: Biến đổi ngược khung vẽ & Hòa trộn dải mềm (Feathering Blend)
     // ========================================================================
     auto t6_start = Clock::now();
     warp_and_blend(A, B, H, out, params);
     auto t6_end = Clock::now();
     times.stage6_warp_blend_ms = std::chrono::duration<double, std::milli>(t6_end - t6_start).count();
 
-    // Total processing time is the sum of computational stages
+    // Tổng thời gian xử lý là tổng thời gian của các giai đoạn tính toán
     times.total_ms = times.stage1_gray_blur_ms +
                      times.stage2_keypoint_ms  +
                      times.stage3_descriptor_ms +
@@ -101,19 +99,19 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
     return true;
 }
 
-// Stubs for future CUDA milestones (Final Project)
+// Khung hàm giữ chỗ cho các mốc phát triển CUDA tiếp theo (Đồ án cuối kỳ)
 bool run_v1(const Image&, const Image&, Image&, const Params&, StageTimes&) {
-    // TODO: Group 17 Final Project - Basic CUDA implementation
+    // TODO: Nhóm 17 Đồ án cuối kỳ - Triển khai CUDA cơ bản
     return false;
 }
 
 bool run_v2(const Image&, const Image&, Image&, const Params&, StageTimes&) {
-    // TODO: Group 17 Final Project - Shared memory & memory coalescing
+    // TODO: Nhóm 17 Đồ án cuối kỳ - Tối ưu bộ nhớ chia sẻ (shared memory) & truy cập bộ nhớ kết hợp
     return false;
 }
 
 bool run_v3(const Image&, const Image&, Image&, const Params&, StageTimes&) {
-    // TODO: Group 17 Final Project - Streams, concurrent kernels, Tensor/Warp intrinsics
+    // TODO: Nhóm 17 Đồ án cuối kỳ - Luồng streams, tính toán đồng thời, chỉ thị nội tại Warp/Tensor
     return false;
 }
 

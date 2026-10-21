@@ -1,150 +1,132 @@
-# TriCore Panorama Stitching (CSC14120 - Parallel Programming)
-
-**VNU-HCM University of Science — Faculty of Information Technology**  
-**Group 17 — Team TriCore**
-
----
-
-## 1. Team Members & Task Allocation
-
-| Student ID | Full Name | Team Role | Assigned Stages | Primary Implementation Scope |
-| :--- | :--- | :--- | :--- | :--- |
-| `<TODO: ID_A>` | `<TODO: Full Name A>` | Member A | **Stages 1 – 3** | Grayscale, Separable Gaussian Blur, Harris/FAST detector, NMS, BRIEF/ORB descriptor |
-| `<TODO: ID_B>` | `<TODO: Full Name B>` | Member B | **Stages 4 – 5** | Hamming distance matching, Lowe's ratio test, cross-check, 4-point DLT, RANSAC Homography |
-| `<TODO: ID_C>` | `<TODO: Full Name C>` | Member C | **Stage 6 + Infra** | Canvas size & offset, inverse warping, bilinear interpolation, feathering blending, benchmark harness |
+# Panorama Stitching 
+**Môn: Lập trình song song**  
+**Nhóm 17 — TriCore**
 
 ---
 
-## 2. Project Architecture & Isolation Rules
+## 1. Danh sách thành viên nhóm và phân công
 
-To prevent merge conflicts during development, stage responsibilities are strictly decoupled across separate source files:
+| MSSV | Họ và Tên | Giai Đoạn | Phạm Vi Triển Khai |
+| :--- | :--- | :--- | :--- |
+| `23120393` | Cao Quốc Tuấn | **Giai đoạn 1 – 3** | Chuyển ảnh xám, làm mờ Gauss khả tách, phát hiện góc Harris/FAST, NMS, vector mô tả BRIEF/ORB |
+| `23120347` | Nguyễn Kim Quốc | **Giai đoạn 4 – 5** | So khớp Hamming, kiểm định tỉ số Lowe, đối sánh chéo, 4-point DLT, ước lượng Homography RANSAC |
+| `23120403` | Huỳnh Trọng Viên | **Giai đoạn 6** | Tính canvas & offset, biến đổi ngược, nội suy song tuyến, hòa trộn dải mềm, đo benchmark |
+
+---
+
+## 2. Cấu trúc thư mục
 
 ```
 tricore-panorama-stitching/
 ├── include/
-│   ├── stb_image.h           # Single-header image loader
-│   └── stb_image_write.h     # Single-header image writer
+│   ├── stb_image.h           # Thư viện đọc ảnh (bên thứ ba - stb)
+│   └── stb_image_write.h     # Thư viện ghi ảnh (bên thứ ba - stb)
 ├── src/
-│   ├── common.h              # Shared structs (Image, Keypoint, Descriptor, Match, Homography, Params, StageTimes)
-│   ├── cuda_utils.cuh        # CUDA_CHECK, CudaTimer, GPU query helpers
-│   ├── versions.h            # Entrypoint declarations (run_v0, run_v1, run_v2, run_v3)
-│   ├── v0_stages.h           # Stage function signatures
-│   ├── stb_impl.cpp          # STB compilation unit
-│   ├── main.cu               # CLI argument parser, stb I/O, warm-up + N timed runs, CSV output
-│   ├── v0_sequential.cpp     # Orchestrator for sequential pipeline with std::chrono timing
-│   ├── v0_stage1_3.cpp       # [MEMBER A] Stages 1-3 implementation (grayscale, blur, keypoints, descriptors)
-│   ├── v0_stage4_5.cpp       # [MEMBER B] Stages 4-5 implementation (matching, DLT, RANSAC homography)
-│   ├── v0_stage6.cpp         # [MEMBER C] Stage 6 implementation (inverse warping & feathering blend)
-│   ├── eval_homography.h     # Ground-truth homography error evaluation interface
-│   └── eval_homography.cpp   # Reprojection error computation (corner + 10x10 grid)
+│   ├── common.h              # Cấu trúc dữ liệu dùng chung (Image, Keypoint, Descriptor, Match, Homography, Params, StageTimes)
+│   ├── cuda_utils.cuh        # Macro CUDA_CHECK, CudaTimer, truy vấn thông tin GPU
+│   ├── versions.h            # Khai báo điểm vào (run_v0, run_v1, run_v2, run_v3)
+│   ├── v0_stages.h           # Khai báo hàm cho 6 giai đoạn
+│   ├── stb_impl.cpp          # Đơn vị biên dịch thư viện STB
+│   ├── main.cu               # Phân tích CLI, đọc/ghi ảnh STB, warm-up + N lần đo, xuất CSV
+│   ├── v0_sequential.cpp     # Điều phối pipeline tuần tự kèm đo thời gian std::chrono
+│   ├── v0_stage1_3.cpp       # [THÀNH VIÊN A] Giai đoạn 1-3 (chuyển xám, làm mờ, điểm đặc trưng, vector mô tả)
+│   ├── v0_stage4_5.cpp       # [THÀNH VIÊN B] Giai đoạn 4-5 (so khớp, DLT, RANSAC homography)
+│   ├── v0_stage6.cpp         # [THÀNH VIÊN C] Giai đoạn 6 (biến đổi ngược & hòa trộn dải mềm)
+│   ├── eval_homography.h     # Giao diện đánh giá sai số homography so với ground truth
+│   └── eval_homography.cpp   # Tính sai số tái chiếu (4 góc + lưới 10x10)
 ├── scripts/
-│   ├── fetch_stb.sh          # Helper to fetch stb headers
-│   ├── build.sh              # NVCC compile script (-O2 -std=c++17)
-│   └── run_benchmark.sh      # Automated multi-resolution benchmark runner
+│   ├── fetch_stb.sh          # Tải thư viện header STB từ GitHub
+│   ├── build.sh              # Biên dịch bằng nvcc (-O2 -std=c++17)
+│   └── run_benchmark.sh      # Chạy benchmark tự động đa độ phân giải
 ├── notebook/
-│   └── Group17_Midterm.ipynb # Midterm Jupyter report notebook (Sections 3.1 - 3.7 + Amdahl's Law)
-├── Makefile                  # Standard GNU Makefile
+│   └── Group17_Midterm.ipynb # Báo cáo Jupyter giữa kỳ (Mục 3.1–3.7 + Định luật Amdahl)
+├── data/benchmark/           # Tập dữ liệu ảnh đầu vào (đặt theo quy ước <site>_left/right_<width>.jpg)
+├── results/                  # Ảnh ghép đầu ra và file CSV số liệu benchmark
+├── Makefile
 └── README.md
 ```
 
 ---
 
-## 3. System Requirements & Setup
+## 3. Yêu cầu môi trường
 
-- **Compiler**: NVIDIA CUDA Compiler (`nvcc` 11.8+ or 12.x) with C++17 support, or host C++17 compiler (GCC 9+, Clang 10+, MSVC 2019+).
-- **Dependencies**: Only `stb_image` and `stb_image_write` (auto-fetched into `include/` via `scripts/fetch_stb.sh`).
-- **Python**: Python 3.8+ with `pandas`, `numpy`, `matplotlib` (for notebook analysis).
+- **Trình biên dịch**: `nvcc` (CUDA Toolkit 11.8+ hoặc 12.x) với hỗ trợ C++17, hoặc GCC 9+ / Clang 10+ / MSVC 2019+ khi không có CUDA.
+- **Thư viện phụ thuộc**: Chỉ dùng `stb_image` và `stb_image_write` — tự động tải về qua `scripts/fetch_stb.sh`.
+- **Python**: Python 3.8+ với `pandas`, `numpy`, `matplotlib` (dùng cho notebook phân tích).
 
-### Fetch Dependencies
+### Tải thư viện phụ thuộc
 ```bash
 bash scripts/fetch_stb.sh
 ```
 
 ---
 
-## 4. Compilation Instructions
+## 4. Biên Dịch
 
-### Linux / Google Colab / HPC (Recommended)
-Using the build script:
+### Google Colab
 ```bash
 chmod +x scripts/*.sh
 bash scripts/build.sh
-```
-
-Or using `make`:
-```bash
+# hoặc
 make
 ```
 
-### Windows (MSVC)
+### Windows (MSVC — không có nvcc)
 ```cmd
-cl /std:c++17 /O2 /EHsc /Iinclude /Isrc /TP src\main.cu src\stb_impl.cpp src\v0_sequential.cpp src\v0_stage1_3.cpp src\v0_stage4_5.cpp src\v0_stage6.cpp src\eval_homography.cpp /Fepstitch.exe
+cl /std:c++17 /O2 /EHsc /Iinclude /Isrc /TP ^
+   src\main.cu src\stb_impl.cpp src\v0_sequential.cpp ^
+   src\v0_stage1_3.cpp src\v0_stage4_5.cpp src\v0_stage6.cpp ^
+   src\eval_homography.cpp /Fepstitch.exe
 ```
 
 ---
 
-## 5. Usage & Execution
+## 5. Cách Sử Dụng
 
-### Standard Panorama Stitching CLI
+### Ghép ảnh panorama
 ```bash
-./stitch <left_image> <right_image> <output_image> --version <0|1|2|...> [--runs N]
+./stitch <ảnh_trái> <ảnh_phải> <ảnh_đầu_ra> --version <0|1|2|...> [--runs N]
 ```
 
-**Parameters:**
-- `<left_image>`: Path to reference image A (RGB).
-- `<right_image>`: Path to source image B (RGB) to be warped.
-- `<output_image>`: Output image path (`.jpg` or `.png`).
-- `--version <V>`: Version selection:
-  - `0`: Sequential CPU baseline (single-threaded).
-  - `1`: Basic CUDA (Final project milestone).
-  - `2`: Shared memory & coalescing (Final project milestone).
-- `--runs <N>`: Optional. Number of timed benchmark runs (default: 5). Always preceded by 1 warm-up run.
+| Tham số | Mô tả |
+| :--- | :--- |
+| `<ảnh_trái>` | Đường dẫn đến ảnh tham chiếu A (RGB) |
+| `<ảnh_phải>` | Đường dẫn đến ảnh nguồn B (RGB) cần biến đổi |
+| `<ảnh_đầu_ra>` | Đường dẫn lưu ảnh kết quả (`.jpg` hoặc `.png`) |
+| `--version <V>` | `0` = CPU tuần tự · `1` = CUDA cơ bản · `2` = Bộ nhớ chia sẻ |
+| `--runs <N>` | Số lần chạy đo chính thức (mặc định: 5), luôn có 1 lần warm-up trước |
 
-**Example:**
+**Ví dụ:**
 ```bash
-./stitch data/benchmark/site1_left_1920.jpg data/benchmark/site1_right_1920.jpg results/stitched/site1_v0_1920.jpg --version 0 --runs 5
+./stitch data/benchmark/site1_left_1920.jpg \
+         data/benchmark/site1_right_1920.jpg \
+         results/stitched/site1_v0_1920.jpg \
+         --version 0 --runs 5
 ```
 
-### Synthetic Homography Evaluation Mode
+### Chế độ đánh giá homography tổng hợp
 ```bash
-./stitch --eval-synthetic <test_image> <H_gt_file>
+./stitch --eval-synthetic <ảnh_kiểm_thử> <file_H_gt>
 ```
 
 ---
 
-## 6. Expected Output Format
+## 6. Định Dạng Đầu Ra
 
-The stitcher outputs:
-1. Console status and setup verification.
-2. One machine-readable CSV line per timed run:
+Chương trình xuất:
+1. **Log trạng thái** trên console (thông tin ảnh, phiên bản, tiến trình).
+2. **Dòng CSV** máy đọc được cho mỗi lần chạy:
 ```
-CSV,<version>,<width>,<height>,<stage1_ms>,<stage2_ms>,<stage3_ms>,<stage4_ms>,<stage5_ms>,<stage6_ms>,<transfer_ms>,<total_ms>
+CSV,<version>,<width>,<height>,<stage1_ms>,...,<stage6_ms>,<transfer_ms>,<total_ms>
 ```
-3. Formatted timing breakdown table:
-```
-=======================================================================
- BENCHMARK RESULTS SUMMARY: V0 (Pure Sequential CPU baseline (single-threaded))
- Input Resolution: 1920x1080 | Runs: 5
------------------------------------------------------------------------
-Stage                         Avg (ms)    Min (ms)    Max (ms) Share (%)
------------------------------------------------------------------------
-Stage 1 (Gray + Blur)           18.421      18.210      18.730     12.3%
-Stage 2 (Keypoints)             35.120      34.890      35.450     23.4%
-Stage 3 (Descriptors)           15.340      15.110      15.620     10.2%
-Stage 4 (Matching)              22.180      22.010      22.450     14.8%
-Stage 5 (RANSAC H)               8.920       8.750       9.100      5.9%
-Stage 6 (Warp & Blend)          50.150      49.800      50.600     33.4%
-Transfers (Host <-> Dev)         0.000       0.000       0.000      0.0%
------------------------------------------------------------------------
-Total Computation              150.131     148.770     151.950    100.0%
-=======================================================================
-```
+3. **Bảng tóm tắt timing** định dạng đẹp in ra console.
 
 ---
 
-## 7. Automated Benchmarking
-Run the benchmark across multiple sites and resolutions (1280px, 1920px, 3840px):
+## 7. Chạy Benchmark Tự Động
+
 ```bash
 bash scripts/run_benchmark.sh data/benchmark results/timing_v0.csv
 ```
-The results are stored directly in `results/timing_v0.csv` ready for import into the Jupyter Notebook `notebook/Group17_Midterm.ipynb`.
+
+Kết quả được lưu vào `results/timing_v0.csv` — sẵn sàng nhập vào notebook `notebook/Group17_Midterm.ipynb` để phân tích và vẽ biểu đồ.

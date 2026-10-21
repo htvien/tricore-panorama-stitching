@@ -1,7 +1,6 @@
 // File: v0_stages.h
-// Authors: <TODO: member names>
-// External sources adapted from: none
-// Purpose: Function declarations for the 6 stages of the sequential pipeline (V0)
+// Tác giả: Nhóm 17 - TriCore
+// Mục đích: Khai báo hàm cho 6 giai đoạn trong đường ống xử lý tuần tự (V0)
 
 #pragma once
 
@@ -11,56 +10,56 @@
 namespace tricore {
 
 // ============================================================================
-// Stages 1-3: Low-Level Feature Processing (Assigned to: Member A)
+// Giai đoạn 1-3: Tiền xử lý & Trích xuất đặc trưng mức thấp (Phụ trách: Cao Quốc Tuấn)
 // ============================================================================
 
 /**
- * @brief Stage 1a: Converts RGB image to single-channel 8-bit grayscale.
- * Standard ITU-R BT.601 weights: Y = 0.299*R + 0.587*G + 0.114*B.
+ * @brief Giai đoạn 1a: Chuyển đổi ảnh RGB sang ảnh mức xám (grayscale) 8-bit 1 kênh.
+ * Áp dụng trọng số chuẩn ITU-R BT.601: Y = 0.299*R + 0.587*G + 0.114*B.
  */
 void to_gray(const Image& in, Image& out_gray);
 
 /**
- * @brief Stage 1b: 2D Gaussian blur using separable 1D horizontal & vertical passes.
+ * @brief Giai đoạn 1b: Làm mờ Gauss 2D bằng hai lượt lọc 1D khả tách (ngang và dọc).
  */
 void gaussian_blur(const Image& in, Image& out_blur, float sigma, int radius);
 
 /**
- * @brief Stage 2: Corner / feature detection with Non-Maximum Suppression (NMS) and Top-K ranking.
- * Default choice: Harris corner response or FAST.
+ * @brief Giai đoạn 2: Phát hiện góc / điểm đặc trưng kết hợp lọc cực đại cục bộ (NMS) và chọn top-K điểm tốt nhất.
+ * Lựa chọn mặc định: Phản hồi góc Harris hoặc FAST.
  */
 void detect_keypoints(const Image& gray_img, std::vector<Keypoint>& keypoints, const Params& params);
 
 /**
- * @brief Stage 3: Feature descriptor extraction.
- * Default choice: BRIEF/ORB 256-bit binary descriptor using patch intensity tests.
+ * @brief Giai đoạn 3: Tính toán vector mô tả đặc trưng.
+ * Lựa chọn mặc định: Vector nhị phân 256-bit kiểu BRIEF/ORB dựa trên so sánh cường độ sáng cục bộ.
  */
 void compute_descriptors(const Image& gray_img, const std::vector<Keypoint>& keypoints,
                          std::vector<Descriptor>& descriptors, const Params& params);
 
 // ============================================================================
-// Stages 4-5: Matching & Geometry Estimation (Assigned to: Member B)
+// Giai đoạn 4-5: So khớp đặc trưng & Ước lượng hình học (Phụ trách: Nguyễn Kim Quốc)
 // ============================================================================
 
 /**
- * @brief Stage 4: Descriptor matching via brute-force Hamming distance with Lowe's ratio test and cross-check.
+ * @brief Giai đoạn 4: So khớp vector mô tả bằng khoảng cách Hamming vét cạn (brute-force), kiểm tra tỉ số Lowe và đối sánh chéo.
  */
 void match_descriptors(const std::vector<Descriptor>& descA, const std::vector<Descriptor>& descB,
                        std::vector<Match>& matches, const Params& params);
 
 /**
- * @brief Stage 5 Helper: Computes Euclidean reprojection error in pixels between ptA and H * ptB.
+ * @brief Hàm bổ trợ Giai đoạn 5: Tính sai số tái chiếu khoảng cách Euclid (theo pixel) giữa ptA và H * ptB.
  */
 double reproject_error(const Homography& H, const Keypoint& ptA, const Keypoint& ptB);
 
 /**
- * @brief Stage 5 Helper: 4-Point Direct Linear Transformation (DLT) to solve 3x3 homography.
+ * @brief Hàm bổ trợ Giai đoạn 5: Thuật toán biến đổi tuyến tính trực tiếp 4 điểm (4-Point DLT) để giải ma trận homography 3x3.
  */
 void dlt_4pt(const Keypoint ptsA[4], const Keypoint ptsB[4], Homography& H);
 
 /**
- * @brief Stage 5: RANSAC robust homography estimation from feature matches.
- * Finds projective matrix H mapping coordinates from Image B to Image A.
+ * @brief Giai đoạn 5: Ước lượng ma trận homography bền vững bằng thuật toán RANSAC từ các cặp điểm so khớp.
+ * Tìm ma trận biến đổi xạ ảnh H ánh xạ tọa độ từ ảnh B sang ảnh A.
  */
 bool estimate_homography_ransac(const std::vector<Keypoint>& kptsA,
                                 const std::vector<Keypoint>& kptsB,
@@ -70,12 +69,12 @@ bool estimate_homography_ransac(const std::vector<Keypoint>& kptsA,
                                 const Params& params);
 
 // ============================================================================
-// Stage 6: Canvas Warping & Blending (Assigned to: Member C)
+// Giai đoạn 6: Biến đổi hình học khung vẽ & Hòa trộn (Phụ trách: Huỳnh Trọng Viên)
 // ============================================================================
 
 /**
- * @brief Stage 6: Canvas bounding box allocation, backward warping with bilinear interpolation, and blending.
- * Warps Image B into Image A's coordinate space and blends the overlapping region.
+ * @brief Giai đoạn 6: Cấp phát khung vẽ (canvas), biến đổi ngược kết hợp nội suy song tuyến và hòa trộn dải mềm.
+ * Uốn ảnh B vào hệ tọa độ của ảnh A và làm mịn chuyển tiếp tại vùng chồng lấp.
  */
 void warp_and_blend(const Image& A, const Image& B, const Homography& H, Image& out, const Params& params);
 

@@ -1,7 +1,7 @@
 // File: cuda_utils.cuh
-// Authors: <TODO: member names>
-// External sources adapted from: none
-// Purpose: CUDA error checking macro, GPU properties query, and event timer
+// Tác giả: Nhóm 17 - TriCore
+// Nguồn tham khảo bên ngoài: Không
+// Mục đích: Macro kiểm tra lỗi CUDA, truy vấn thông số thiết bị GPU và bộ đếm thời gian CudaTimer
 
 #pragma once
 
@@ -17,7 +17,7 @@
 #endif
 
 // ============================================================================
-// 1. CUDA Error Checking Macro
+// 1. Macro kiểm tra lỗi CUDA
 // ============================================================================
 
 #if TRICORE_CUDA_AVAILABLE
@@ -25,7 +25,7 @@
     do {                                                                      \
         cudaError_t err = (call);                                             \
         if (err != cudaSuccess) {                                             \
-            std::fprintf(stderr, "[CUDA ERROR] at %s:%d code=%d(%s) \"%s\"\n",\
+            std::fprintf(stderr, "[CUDA ERROR] tại %s:%d code=%d(%s) \"%s\"\n",\
                          __FILE__, __LINE__, static_cast<int>(err),           \
                          cudaGetErrorString(err), #call);                     \
             std::exit(EXIT_FAILURE);                                          \
@@ -34,7 +34,7 @@
 #else
 #define CUDA_CHECK(call)                                                      \
     do {                                                                      \
-        /* Fallback for non-CUDA compilation environments */                  \
+        /* Cơ chế dự phòng khi biên dịch ở môi trường không có CUDA SDK */   \
         (void)(call);                                                         \
     } while (0)
 #endif
@@ -42,7 +42,7 @@
 namespace tricore {
 
 // ============================================================================
-// 2. CUDA Event Timer
+// 2. Bộ đếm thời gian bằng sự kiện CUDA (CUDA Event Timer)
 // ============================================================================
 
 struct CudaTimer {
@@ -85,7 +85,7 @@ struct CudaTimer {
 };
 
 // ============================================================================
-// 3. GPU Device Information Query
+// 3. Truy vấn thông tin cấu hình GPU
 // ============================================================================
 
 inline void print_gpu_info() {
@@ -93,7 +93,7 @@ inline void print_gpu_info() {
     int device_count = 0;
     cudaError_t err = cudaGetDeviceCount(&device_count);
     if (err != cudaSuccess || device_count == 0) {
-        std::cout << "[GPU Info] No CUDA-capable device detected.\n";
+        std::cout << "[GPU Info] Không tìm thấy thiết bị hỗ trợ CUDA.\n";
         return;
     }
 
@@ -101,18 +101,18 @@ inline void print_gpu_info() {
         cudaDeviceProp prop{};
         CUDA_CHECK(cudaGetDeviceProperties(&prop, dev));
         std::cout << "=====================================================\n";
-        std::cout << " CUDA Device [" << dev << "]: " << prop.name << "\n";
-        std::cout << " Compute Capability    : " << prop.major << "." << prop.minor << "\n";
-        std::cout << " Multiprocessors (SMs) : " << prop.multiProcessorCount << "\n";
-        std::cout << " Total Global Memory   : "
+        std::cout << " Thiết bị CUDA [" << dev << "]: " << prop.name << "\n";
+        std::cout << " Khả năng tính toán (Compute Capability) : " << prop.major << "." << prop.minor << "\n";
+        std::cout << " Số bộ đa xử lý dòng (SMs)               : " << prop.multiProcessorCount << "\n";
+        std::cout << " Bộ nhớ toàn cục (Global Memory)          : "
                   << static_cast<double>(prop.totalGlobalMem) / (1024.0 * 1024.0) << " MB\n";
-        std::cout << " Shared Memory / Block : " << prop.sharedMemPerBlock / 1024.0 << " KB\n";
-        std::cout << " Warp Size             : " << prop.warpSize << "\n";
-        std::cout << " Max Threads / Block   : " << prop.maxThreadsPerBlock << "\n";
+        std::cout << " Bộ nhớ chia sẻ mỗi khối (Shared Mem/Block): " << prop.sharedMemPerBlock / 1024.0 << " KB\n";
+        std::cout << " Kích thước Warp (Warp Size)              : " << prop.warpSize << "\n";
+        std::cout << " Số luồng tối đa mỗi khối (Max Threads)   : " << prop.maxThreadsPerBlock << "\n";
         std::cout << "=====================================================\n";
     }
 #else
-    std::cout << "[GPU Info] Host environment compiled without active CUDA SDK.\n";
+    std::cout << "[GPU Info] Môi trường máy chủ được biên dịch mà không kích hoạt CUDA SDK.\n";
 #endif
 }
 
