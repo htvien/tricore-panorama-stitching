@@ -1,6 +1,6 @@
 # Panorama Stitching 
 **Môn: Lập trình song song**  
-**Nhóm 17 — TriCore**
+**Nhóm 17 - TriCore**
 
 ---
 
@@ -53,7 +53,7 @@ tricore-panorama-stitching/
 ## 3. Yêu cầu môi trường
 
 - **Trình biên dịch**: `nvcc` (CUDA Toolkit 11.8+ hoặc 12.x) với hỗ trợ C++17, hoặc GCC 9+ / Clang 10+ / MSVC 2019+ khi không có CUDA.
-- **Thư viện phụ thuộc**: Chỉ dùng `stb_image` và `stb_image_write` — tự động tải về qua `scripts/fetch_stb.sh`.
+- **Thư viện phụ thuộc**: Chỉ dùng `stb_image` và `stb_image_write` - tự động tải về qua `scripts/fetch_stb.sh`.
 - **Python**: Python 3.8+ với `pandas`, `numpy`, `matplotlib` (dùng cho notebook phân tích).
 
 ### Tải thư viện phụ thuộc
@@ -73,7 +73,7 @@ bash scripts/build.sh
 make
 ```
 
-### Windows (MSVC — không có nvcc)
+### Windows (MSVC - không có nvcc)
 ```cmd
 cl /std:c++17 /O2 /EHsc /Iinclude /Isrc /TP ^
    src\main.cu src\stb_impl.cpp src\v0_sequential.cpp ^
@@ -131,7 +131,7 @@ CSV,<version>,<width>,<height>,<stage1_ms>,...,<stage6_ms>,<transfer_ms>,<total_
 bash scripts/run_benchmark.sh data/benchmark results/timing_v0.csv
 ```
 
-Kết quả được lưu vào `results/timing_v0.csv` — sẵn sàng nhập vào notebook `notebook/Group17_Midterm.ipynb` để phân tích và vẽ biểu đồ.
+Kết quả được lưu vào `results/timing_v0.csv` - sẵn sàng nhập vào notebook `notebook/Group17_Midterm.ipynb` để phân tích và vẽ biểu đồ.
 
 ### Dataset hiện có
 

@@ -1,6 +1,5 @@
 // File: eval_homography.h
 // Tác giả: Nhóm 17 - TriCore
-// Nguồn tham khảo bên ngoài: Không
 // Mục đích: Đánh giá độ chính xác ma trận homography so với ground truth trên tập ảnh tổng hợp và benchmark
 
 #pragma once

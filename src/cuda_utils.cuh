@@ -1,6 +1,5 @@
 // File: cuda_utils.cuh
 // Tác giả: Nhóm 17 - TriCore
-// Nguồn tham khảo bên ngoài: Không
 // Mục đích: Macro kiểm tra lỗi CUDA, truy vấn thông số thiết bị GPU và bộ đếm thời gian CudaTimer
 
 #pragma once

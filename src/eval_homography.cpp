@@ -1,6 +1,5 @@
 // File: eval_homography.cpp
 // Tác giả: Nhóm 17 - TriCore
-// Nguồn tham khảo bên ngoài: Không
 // Mục đích: Cài đặt tính toán sai số homography và đọc/ghi tập tin phục vụ kiểm thử dữ liệu tổng hợp
 
 #include "eval_homography.h"

@@ -1,6 +1,6 @@
 // File: v0_stages.h
 // Tác giả: Nhóm 17 - TriCore
-// Mục đích: Khai báo hàm cho 6 giai đoạn trong đường ống xử lý tuần tự (V0)
+// Mục đích: Khai báo hàm cho 6 giai đoạn trong pipeline xử lý tuần tự (V0)
 
 #pragma once
 
