@@ -8,7 +8,7 @@
 
 | MSSV | Họ và Tên | Giai Đoạn | Phạm Vi Triển Khai |
 | :--- | :--- | :--- | :--- |
-| `23120393` | Cao Quốc Tuấn | **Giai đoạn 1 – 3** | Chuyển ảnh xám, làm mờ Gauss khả tách, phát hiện góc Harris/FAST, NMS, vector mô tả BRIEF/ORB |
+| `23120393` | Cao Quốc Tuấn | **Giai đoạn 1 – 3** | Chuyển ảnh xám, làm mờ Gauss khả tách, phát hiện góc Harris, NMS, descriptor BRIEF-like 256-bit |
 | `23120347` | Nguyễn Kim Quốc | **Giai đoạn 4 – 5** | So khớp Hamming, kiểm định tỉ số Lowe, đối sánh chéo, 4-point DLT, ước lượng Homography RANSAC |
 | `23120403` | Huỳnh Trọng Viên | **Giai đoạn 6** | Tính canvas & offset, biến đổi ngược, nội suy song tuyến, hòa trộn dải mềm, đo benchmark |
 
@@ -40,7 +40,9 @@ tricore-panorama-stitching/
 │   └── run_benchmark.sh      # Chạy benchmark tự động đa độ phân giải
 ├── notebook/
 │   └── Group17_Midterm.ipynb # Báo cáo Jupyter giữa kỳ (Mục 3.1–3.7 + Định luật Amdahl)
-├── data/benchmark/           # Tập dữ liệu ảnh đầu vào (đặt theo quy ước <site>_left/right_<width>.jpg)
+├── data/
+│   ├── raw/                  # Ảnh gốc, giữ nguyên từ nguồn chụp
+│   └── benchmark/            # Ảnh benchmark theo quy ước <site>_left/right_<width>.jpg
 ├── results/                  # Ảnh ghép đầu ra và file CSV số liệu benchmark
 ├── Makefile
 └── README.md
@@ -98,9 +100,9 @@ cl /std:c++17 /O2 /EHsc /Iinclude /Isrc /TP ^
 
 **Ví dụ:**
 ```bash
-./stitch data/benchmark/site1_left_1920.jpg \
-         data/benchmark/site1_right_1920.jpg \
-         results/stitched/site1_v0_1920.jpg \
+./stitch data/benchmark/outdoor_left_1920.jpg \
+         data/benchmark/outdoor_right_1920.jpg \
+         results/stitched/outdoor_v0_1920.jpg \
          --version 0 --runs 5
 ```
 
@@ -130,3 +132,12 @@ bash scripts/run_benchmark.sh data/benchmark results/timing_v0.csv
 ```
 
 Kết quả được lưu vào `results/timing_v0.csv` — sẵn sàng nhập vào notebook `notebook/Group17_Midterm.ipynb` để phân tích và vẽ biểu đồ.
+
+### Dataset hiện có
+
+Ảnh gốc được lưu trong `data/raw/`:
+
+- `outdoor_left_original.jpg`, `outdoor_right_original.jpg`: cặp ảnh dễ.
+- `challenge_left_original.jpg`, `challenge_right_original.jpg`: cặp ảnh thử thách, có lệch cao độ và vùng chuyển động.
+
+Ảnh dùng cho benchmark hiện có trong `data/benchmark/` ở các kích thước 1280 và 1920 pixel chiều rộng. Bản 3840 chưa được đưa vào vì ảnh gốc của nhóm không đủ độ phân giải sau crop 16:9. Cần bổ sung ảnh gốc có chiều rộng sau crop ít nhất 3840 pixel trước khi chạy bản Large.

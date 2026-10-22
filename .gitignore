@@ -25,11 +25,12 @@ __pycache__/
 *.pyc
 .ipynb_checkpoints/
 
-# Heavy data, test outputs and images
+# Generated outputs
 results/stitched/*
 !results/stitched/.gitkeep
-data/benchmark/*
-!data/benchmark/.gitkeep
+
+# Benchmark input images are intentionally tracked so teammates can clone
+# the repository and run the benchmark without an extra data download.
 
 # OS generated files
 .DS_Store

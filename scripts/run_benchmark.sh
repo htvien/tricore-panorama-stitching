@@ -26,7 +26,13 @@ mkdir -p results/stitched
 echo "[Benchmark] Initializing benchmark run for V0 (Sequential CPU)..."
 echo "version,width,height,stage1_ms,stage2_ms,stage3_ms,stage4_ms,stage5_ms,stage6_ms,transfer_ms,total_ms" > "$OUTPUT_CSV"
 
-RESOLUTIONS=(1280 1920 3840)
+# The current repository has valid benchmark inputs at 1280 and 1920 only.
+# Enable 3840 explicitly after adding native-resolution captures:
+# INCLUDE_LARGE=1 bash scripts/run_benchmark.sh ...
+RESOLUTIONS=(1280 1920)
+if [ "${INCLUDE_LARGE:-0}" = "1" ]; then
+    RESOLUTIONS+=(3840)
+fi
 
 # Tự động tìm kiếm các tập ảnh từ thư mục dữ liệu
 # Quy ước tên tệp: <địa_điểm>_left_<độ_rộng>.jpg hoặc .png
