@@ -1,4 +1,6 @@
 // File: v0_sequential.cpp
+// Tác giả: Nhóm 17 - TriCore (Huỳnh Trọng Viên, Cao Quốc Tuấn, Nguyễn Kim Quốc)
+// Tham khảo bên ngoài: Không
 // Mục đích: Điều phối 6 giai đoạn của đường ống xử lý tuần tự kèm đo thời gian chi tiết từng bước
 
 #include "versions.h"

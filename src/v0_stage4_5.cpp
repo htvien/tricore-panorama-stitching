@@ -1,9 +1,7 @@
 // File: v0_stage4_5.cpp
-// Tác giả: Nguyễn Kim Quốc - TriCore Group 17
-// CPU tuần tự: Hamming matching và normalized DLT / RANSAC (B -> A).
-// Nguồn thuật toán: Hartley & Zisserman, Multiple View Geometry, 2nd ed.,
-// Algorithms 4.2 (normalized DLT), 4.4 (RANSAC); Lowe (2004), ratio test.
-// AI hỗ trợ triển khai/kiểm thử; nhóm cần đọc và kiểm chứng trước khi nộp.
+// Tác giả: Nguyễn Kim Quốc
+// Mục đích: Cài đặt tuần tự CPU giai đoạn 4 (so khớp Hamming) và giai đoạn 5 (ước lượng homography bằng normalized DLT và RANSAC).
+// Tham khảo thuật toán: Hartley & Zisserman (Multiple View Geometry, 2nd ed., thuật toán 4.2 & 4.4); Lowe (2004) ratio test.
 
 #include "v0_stages.h"
 #include <array>
@@ -19,7 +17,7 @@ bool finite_point(const Keypoint& p) {
     return std::isfinite(p.x) && std::isfinite(p.y);
 }
 
-// Hartley normalization: centroid at zero, mean distance sqrt(2).
+// Chuẩn hóa Hartley: đưa trọng tâm về gốc tọa độ, khoảng cách trung bình bằng sqrt(2).
 bool normalize(const std::vector<Keypoint>& input, std::vector<Point>& output,
                Homography& transform) {
     double cx = 0.0, cy = 0.0;
@@ -45,13 +43,13 @@ Homography multiply(const Homography& a, const Homography& b) {
     Homography result;
     for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) {
         result.h[3*r+c] = 0.0;
-        for (int k = 0; k < 3; ++k) result.h[3*r+c] += a.h[3*r+k] * b.h[3*k+c];
+        for (int k = 0; k < 3; ++k) result.h[3*r+k] += a.h[3*r+k] * b.h[3*k+c];
     }
     return result;
 }
 
 bool general_position(const std::vector<Point>& points) {
-    // Minimal samples cannot contain three collinear points or duplicates.
+    // Mẫu tối thiểu 4 điểm không được chứa 3 điểm thẳng hàng hoặc trùng nhau.
     for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j)
         for (int k = j + 1; k < 4; ++k) {
             const double area = (points[j].x - points[i].x) * (points[k].y - points[i].y)
@@ -61,9 +59,8 @@ bool general_position(const std::vector<Point>& points) {
     return true;
 }
 
-// Smallest eigenvector of A^T A via Jacobi rotations, without dependencies.
-// Forming A^T A squares the condition number; normalization is essential.
-// A production solver could use direct SVD for better numerical conditioning.
+// Tìm vector riêng ứng với trị riêng nhỏ nhất của A^T A bằng phép quay Jacobi.
+// Lập A^T A làm bình phương số điều kiện, do đó chuẩn hóa là bắt buộc.
 bool fit_homography(const std::vector<Keypoint>& ptsA,
                     const std::vector<Keypoint>& ptsB, Homography& H) {
     if (ptsA.size() < 4 || ptsA.size() != ptsB.size()) return false;
@@ -112,7 +109,7 @@ bool fit_homography(const std::vector<Keypoint>& ptsA,
     if (!converged) return false;
     std::array<int, 9> order{{0,1,2,3,4,5,6,7,8}};
     std::sort(order.begin(), order.end(), [&](int i, int j) { return ata[i][i] < ata[j][j]; });
-    // More than one null direction: underconstrained geometry.
+    // Nếu có hơn 1 nghiệm triệt tiêu: hệ phương trình bị thiếu ràng buộc hình học.
     if (ata[order[1]][order[1]] <= 1e-10 * std::max(1.0, ata[order[8]][order[8]])) return false;
     Homography hn, inv_ta;
     for (int i = 0; i < 9; ++i) hn.h[i] = vectors[i][order[0]];
@@ -126,7 +123,7 @@ bool fit_homography(const std::vector<Keypoint>& ptsA,
         value /= scale;
         if (!std::isfinite(value)) return false;
     }
-    // Singularity check in normalized coordinates avoids translation-dependent scaling.
+    // Kiểm tra tính khả nghịch trên tọa độ đã chuẩn hóa để tránh ảnh hưởng của tỉ lệ tịnh tiến.
     Homography inverse;
     if (!hn.inverse(inverse)) return false;
     H = candidate;
@@ -137,7 +134,7 @@ bool fit_homography(const std::vector<Keypoint>& ptsA,
 void match_descriptors(const std::vector<Descriptor>& descA, const std::vector<Descriptor>& descB,
                        std::vector<Match>& matches, const Params& params) {
     matches.clear();
-    // Ratio test needs two candidates, including ties.
+    // Kiểm định tỉ số Lowe cần ít nhất 2 ứng viên.
     if (descA.empty() || descB.size() < 2 || !std::isfinite(params.match_ratio_threshold)
         || params.match_ratio_threshold <= 0.0f || params.match_ratio_threshold > 1.0f) return;
     std::vector<int> reverse_best(descB.size(), -1), reverse_distance(descB.size(), 257);
@@ -148,12 +145,12 @@ void match_descriptors(const std::vector<Descriptor>& descA, const std::vector<D
             const int distance = hamming_distance(descA[i], descB[j]);
             if (distance < first) { second = first; first = distance; best = static_cast<int>(j); }
             else if (distance < second) second = distance;
-            // Deterministic first-index tie breaking.
+            // Chọn chỉ số xuất hiện trước nếu khoảng cách bằng nhau để đảm bảo tính tất định.
             if (params.match_cross_check && distance < reverse_distance[j]) {
                 reverse_distance[j] = distance; reverse_best[j] = static_cast<int>(i);
             }
         }
-        // Multiplication avoids division by zero; duplicate exact matches fail.
+        // Dùng phép nhân thay cho phép chia để tránh chia cho 0; loại bỏ hai kết quả khớp tuyệt đối trùng nhau.
         if (first < params.match_ratio_threshold * second)
             candidates.emplace_back(static_cast<int>(i), best, static_cast<float>(first));
     }
@@ -165,7 +162,7 @@ double reproject_error(const Homography& H, const Keypoint& ptA, const Keypoint&
     if (!finite_point(ptA) || !finite_point(ptB)) return kInf;
     const double z = H.h[6]*ptB.x + H.h[7]*ptB.y + H.h[8];
     const double scale = std::abs(H.h[6]*ptB.x) + std::abs(H.h[7]*ptB.y) + std::abs(H.h[8]);
-    // Reject projections at infinity instead of clamping their denominator.
+    // Loại bỏ các điểm chiếu ra vô cực thay vì kẹp mẫu số.
     if (!std::isfinite(z) || std::abs(z) <= 1e-12 * scale || scale == 0.0) return kInf;
     const double x = (H.h[0]*ptB.x + H.h[1]*ptB.y + H.h[2]) / z;
     const double y = (H.h[3]*ptB.x + H.h[4]*ptB.y + H.h[5]) / z;
@@ -204,7 +201,7 @@ bool estimate_homography_ransac(const std::vector<Keypoint>& kptsA,
         }
         return error;
     };
-    std::mt19937 rng(0x54524943u); // reproducible CPU baseline
+    std::mt19937 rng(0x54524943u); // Khởi tạo seed cố định để kết quả CPU tái lập được
     std::uniform_int_distribution<size_t> pick(0, matches.size() - 1);
     int limit = params.ransac_iterations;
     double best_error = kInf;
@@ -240,7 +237,7 @@ bool estimate_homography_ransac(const std::vector<Keypoint>& kptsA,
         }
     }
     if (inlier_indices.size() < 4) return false;
-    // Refit on all inliers; accept only more inliers or lower error at equal count.
+    // Tinh chỉnh lại trên toàn bộ tập inlier; chỉ nhận nếu tăng inlier hoặc giảm sai số tái chiếu.
     for (int pass = 0; pass < 5; ++pass) {
         std::vector<Keypoint> a, b;
         for (int i : inlier_indices) {

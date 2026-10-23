@@ -1,7 +1,7 @@
 // File: v0_stage1_3.cpp
-// Author: Cao Quoc Tuan - Group 17 TriCore
-// Purpose: Sequential CPU implementation of stages 1-3 for the V0 baseline.
-// References: Harris & Stephens (1988); Calonder et al. (2010), BRIEF.
+// Tác giả: Cao Quốc Tuấn
+// Mục đích: Cài đặt tuần tự CPU các giai đoạn 1-3 (tiền xử lý, phát hiện góc Harris và mô tả đặc trưng BRIEF).
+// Tham khảo thuật toán: Harris & Stephens (1988); Calonder et al. (2010), BRIEF.
 
 #include "v0_stages.h"
 
@@ -147,7 +147,7 @@ void detect_keypoints(const Image& gray_img, std::vector<Keypoint>& keypoints, c
     std::vector<float> sxy(count, 0.0f);
     std::vector<float> response(count, 0.0f);
 
-    // Sobel gradients. Border values are replicated by gray_value().
+    // Đạo hàm Sobel. Giá trị biên được xử lý bằng hàm gray_value().
     for (int y = 1; y < height - 1; ++y) {
         for (int x = 1; x < width - 1; ++x) {
             const float gx =
@@ -168,7 +168,7 @@ void detect_keypoints(const Image& gray_img, std::vector<Keypoint>& keypoints, c
         }
     }
 
-    // Smooth the structure tensor with a separable [1 2 1] / 4 kernel.
+    // Làm mượt ma trận cấu trúc bằng kernel tách được [1, 2, 1] / 4.
     const float smooth_kernel[3] = {0.25f, 0.5f, 0.25f};
     auto smooth_tensor = [&](const std::vector<float>& input, std::vector<float>& output) {
         std::vector<float> horizontal(count, 0.0f);
