@@ -3,7 +3,7 @@
 # Tác giả: Nhóm 17 TriCore (Cao Quốc Tuấn, Nguyễn Kim Quốc, Huỳnh Trọng Viên)
 # Mục đích: Tập lệnh tự động chạy benchmark qua các bối cảnh và độ phân giải, thu thập số liệu vào results/timing_v0.csv
 
-set -e
+set -eo pipefail
 
 if [ "$#" -lt 1 ]; then
     echo "Usage: $0 <dataset_dir> [output_csv]"

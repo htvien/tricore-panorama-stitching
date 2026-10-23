@@ -1,154 +1,258 @@
 // File: v0_stage4_5.cpp
-// Tác giả: Nguyễn Kim Quốc
-// Mục đích: Khung triển khai tuần tự cho Giai đoạn 4 và 5 (So khớp đặc trưng & Ước lượng Homography bằng RANSAC)
-
-// ============================================================================
-// ĐỊNH HƯỚNG PHƯƠNG PHÁP (Đề xuất cơ sở - Nguyễn Kim Quốc hoàn thiện và báo cáo):
-// Giai đoạn 4: So khớp khoảng cách Hamming vét cạn (Brute-Force) kết hợp kiểm định tỉ số láng giềng gần thứ hai của Lowe
-//              (d1 / d2 < ratio_threshold) và kiểm tra chéo hai chiều (đảm bảo tính nhất quán đối ứng).
-// Giai đoạn 5: Thuật toán RANSAC kết hợp biến đổi tuyến tính trực tiếp 4 điểm đã chuẩn hóa (4-Point Normalized DLT)
-//              để ước lượng ma trận xạ ảnh 3x3 H ánh xạ tọa độ ảnh B sang ảnh A:
-//              [x_A, y_A, 1]^T ~ H * [x_B, y_B, 1]^T, kèm bước đếm số lượng điểm đồng thuận (inliers).
-// ============================================================================
+// Tác giả: Nguyễn Kim Quốc - TriCore Group 17
+// CPU tuần tự: Hamming matching và normalized DLT / RANSAC (B -> A).
+// Nguồn thuật toán: Hartley & Zisserman, Multiple View Geometry, 2nd ed.,
+// Algorithms 4.2 (normalized DLT), 4.4 (RANSAC); Lowe (2004), ratio test.
+// AI hỗ trợ triển khai/kiểm thử; nhóm cần đọc và kiểm chứng trước khi nộp.
 
 #include "v0_stages.h"
-#include <iostream>
-#include <cmath>
-#include <vector>
-#include <algorithm>
+#include <array>
+#include <limits>
+#include <random>
 
 namespace tricore {
+namespace {
+constexpr double kInf = std::numeric_limits<double>::infinity();
+struct Point { double x, y; };
 
-static bool s_stub_warn_stage4 = false;
-static bool s_stub_warn_stage5 = false;
-
-// ============================================================================
-// GIAI ĐOẠN 4: So khớp vector mô tả đặc trưng
-// ============================================================================
-/**
- * @param descA Tập vector mô tả trích xuất từ ảnh A (kích thước N_A).
- * @param descB Tập vector mô tả trích xuất từ ảnh B (kích thước N_B).
- * @param matches Danh sách các cặp so khớp đã lọc (idxA, idxB, distance).
- * @param params Tham số thuật toán (params.match_ratio_threshold, params.match_cross_check).
- */
-void match_descriptors(const std::vector<Descriptor>& descA, const std::vector<Descriptor>& descB,
-                       std::vector<Match>& matches, const Params& params) {
-    if (!s_stub_warn_stage4) {
-        std::cout << "[STUB] Stage 4: match_descriptors (Owner: Member B)\n";
-        s_stub_warn_stage4 = true;
-    }
-
-    matches.clear();
-
-    // TODO(Nguyễn Kim Quốc): Triển khai so khớp khoảng cách Hamming vét cạn kết hợp kiểm định tỉ số Lowe.
-    // Các bước thuật toán:
-    // 1. Với mỗi vector mô tả i trong descA:
-    //    Tìm điểm khớp tốt nhất thứ 1 (khoảng cách Hamming nhỏ nhất d1) và thứ 2 (khoảng cách d2) trong descB.
-    // 2. Kiểm định tỉ số Lowe: Nếu (float)d1 / (float)d2 < params.match_ratio_threshold:
-    //    Lưu cặp ứng viên (i, best_j, d1).
-    // 3. (Tùy chọn / params.match_cross_check): Tìm điểm khớp tốt nhất của best_j trong descA.
-    //    Chỉ giữ lại cặp nếu điểm khớp tốt nhất của best_j trong A chính là i (nhất quán hai chiều).
-
-    // Mã giữ chỗ an toàn: ghép nối các chỉ số tương ứng nếu số lượng phần tử khớp nhau
-    size_t count = std::min(descA.size(), descB.size());
-    for (size_t i = 0; i < count; ++i) {
-        matches.emplace_back(static_cast<int>(i), static_cast<int>(i), 0.0f);
-    }
-    (void)params;
+bool finite_point(const Keypoint& p) {
+    return std::isfinite(p.x) && std::isfinite(p.y);
 }
 
-// ============================================================================
-// HÀM BỔ TRỢ GIAI ĐOẠN 5: Tính sai số tái chiếu
-// ============================================================================
-/**
- * @brief Tính khoảng cách Euclid giữa điểm ptA và điểm dự đoán H * ptB.
- * Lưu ý: Do ảnh B được biến đổi về hệ tọa độ của ảnh A, H ánh xạ ptB -> dự đoán tọa độ ptA.
- */
-double reproject_error(const Homography& H, const Keypoint& ptA, const Keypoint& ptB) {
-    double xp = 0.0;
-    double yp = 0.0;
-    H.apply(static_cast<double>(ptB.x), static_cast<double>(ptB.y), xp, yp);
-    double dx = xp - static_cast<double>(ptA.x);
-    double dy = yp - static_cast<double>(ptA.y);
-    return std::sqrt(dx * dx + dy * dy);
-}
-
-// ============================================================================
-// HÀM BỔ TRỢ GIAI ĐOẠN 5: Biến đổi tuyến tính trực tiếp 4 điểm (4-Point DLT)
-// ============================================================================
-/**
- * @param ptsA 4 điểm đặc trưng trên ảnh A.
- * @param ptsB 4 điểm đặc trưng tương ứng trên ảnh B.
- * @param H Ma trận homography 3x3 đầu ra ánh xạ B -> A.
- */
-void dlt_4pt(const Keypoint ptsA[4], const Keypoint ptsB[4], Homography& H) {
-    // TODO(Nguyễn Kim Quốc): Triển khai thuật toán 4-point DLT để giải hệ phương trình Ah = 0.
-    // Các bước thuật toán:
-    // 1. (Khuyến nghị): Chuẩn hóa tọa độ điểm (chuẩn hóa Hartley: trọng tâm tại gốc tọa độ, khoảng cách trung bình = sqrt(2)).
-    // 2. Xây dựng ma trận hệ phương trình tuyến tính A kích thước 8x9 từ 4 cặp điểm tương ứng (xi, yi) trong B -> (ui, vi) trong A:
-    //    Hàng 2i:   [-xi, -yi, -1,    0,   0,  0,  ui*xi, ui*yi, ui]
-    //    Hàng 2i+1: [  0,   0,  0, -xi, -yi, -1,  vi*xi, vi*yi, vi]
-    // 3. Giải tìm h bằng phân tích suy biến SVD (A = U S V^T, h là cột cuối cùng của V) hoặc phương pháp khử Gauss.
-    // 4. Khử chuẩn hóa: H = T_A^{-1} * H_norm * T_B.
-    // 5. Chuẩn hóa H sao cho H[8] == 1.0 (nếu khác 0).
-
-    // Mã giữ chỗ an toàn: trả về ma trận homography đơn vị
-    H = Homography::identity();
-    (void)ptsA;
-    (void)ptsB;
-}
-
-// ============================================================================
-// GIAI ĐOẠN 5: Ước lượng ma trận Homography bền vững với RANSAC
-// ============================================================================
-/**
- * @param kptsA Tập điểm đặc trưng trên ảnh A.
- * @param kptsB Tập điểm đặc trưng trên ảnh B.
- * @param matches Danh sách các cặp điểm so khớp giữa A và B.
- * @param best_H Ma trận homography tối ưu tìm được ánh xạ ảnh B sang ảnh A.
- * @param inlier_indices Danh sách chỉ số trong 'matches' thỏa mãn mô hình best_H (tập điểm đồng thuận).
- * @param params Tham số thuật toán (params.ransac_iterations, params.ransac_inlier_thresh).
- */
-bool estimate_homography_ransac(const std::vector<Keypoint>& kptsA,
-                                const std::vector<Keypoint>& kptsB,
-                                const std::vector<Match>& matches,
-                                Homography& best_H,
-                                std::vector<int>& inlier_indices,
-                                const Params& params) {
-    if (!s_stub_warn_stage5) {
-        std::cout << "[STUB] Stage 5: estimate_homography_ransac (Owner: Member B)\n";
-        s_stub_warn_stage5 = true;
+// Hartley normalization: centroid at zero, mean distance sqrt(2).
+bool normalize(const std::vector<Keypoint>& input, std::vector<Point>& output,
+               Homography& transform) {
+    double cx = 0.0, cy = 0.0;
+    for (const auto& p : input) {
+        if (!finite_point(p)) return false;
+        cx += p.x; cy += p.y;
     }
-
-    inlier_indices.clear();
-    best_H = Homography::identity();
-
-    if (matches.size() < 4) {
-        std::cerr << "[Warning] Less than 4 matches available for RANSAC.\n";
-        return false;
-    }
-
-    // TODO(Nguyễn Kim Quốc): Triển khai vòng lặp RANSAC.
-    // Các bước thuật toán:
-    // 1. Lặp iter từ 0 đến params.ransac_iterations - 1:
-    //    a. Lấy mẫu ngẫu nhiên không hoàn lại 4 cặp điểm khớp không trùng lặp.
-    //    b. Kiểm tra tính thẳng hàng (bỏ qua nếu 3 trong 4 điểm thẳng hàng - trường hợp suy biến).
-    //    c. Tính ma trận H ứng viên bằng dlt_4pt(sample_ptsA, sample_ptsB, cand_H).
-    //    d. Đếm số lượng điểm đồng thuận (inliers): Với mỗi cặp match m:
-    //       dist = reproject_error(cand_H, kptsA[m.idxA], kptsB[m.idxB])
-    //       nếu dist < params.ransac_inlier_thresh -> count++
-    //    e. Nếu count > max_inliers:
-    //       max_inliers = count, best_H = cand_H, cập nhật danh sách inliers tốt nhất.
-    // 2. (Tinh chỉnh tùy chọn): Tính toán lại H trên toàn bộ tập điểm đồng thuận bằng SVD DLT.
-
-    // Mã giữ chỗ an toàn: xem tất cả các cặp là inliers và trả về ma trận đơn vị H
-    for (size_t i = 0; i < matches.size(); ++i) {
-        inlier_indices.push_back(static_cast<int>(i));
-    }
-    (void)kptsA;
-    (void)kptsB;
-    (void)params;
+    cx /= input.size(); cy /= input.size();
+    double distance = 0.0;
+    for (const auto& p : input) distance += std::hypot(p.x - cx, p.y - cy);
+    distance /= input.size();
+    if (distance < 1e-12 || !std::isfinite(distance)) return false;
+    const double s = std::sqrt(2.0) / distance;
+    transform = Homography::identity();
+    transform.h[0] = transform.h[4] = s;
+    transform.h[2] = -s * cx; transform.h[5] = -s * cy;
+    output.clear();
+    for (const auto& p : input) output.push_back({s * (p.x - cx), s * (p.y - cy)});
     return true;
 }
 
+Homography multiply(const Homography& a, const Homography& b) {
+    Homography result;
+    for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) {
+        result.h[3*r+c] = 0.0;
+        for (int k = 0; k < 3; ++k) result.h[3*r+c] += a.h[3*r+k] * b.h[3*k+c];
+    }
+    return result;
+}
+
+bool general_position(const std::vector<Point>& points) {
+    // Minimal samples cannot contain three collinear points or duplicates.
+    for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j)
+        for (int k = j + 1; k < 4; ++k) {
+            const double area = (points[j].x - points[i].x) * (points[k].y - points[i].y)
+                              - (points[j].y - points[i].y) * (points[k].x - points[i].x);
+            if (std::abs(area) < 1e-6) return false;
+        }
+    return true;
+}
+
+// Smallest eigenvector of A^T A via Jacobi rotations, without dependencies.
+// Forming A^T A squares the condition number; normalization is essential.
+// A production solver could use direct SVD for better numerical conditioning.
+bool fit_homography(const std::vector<Keypoint>& ptsA,
+                    const std::vector<Keypoint>& ptsB, Homography& H) {
+    if (ptsA.size() < 4 || ptsA.size() != ptsB.size()) return false;
+    std::vector<Point> a, b;
+    Homography ta, tb;
+    if (!normalize(ptsA, a, ta) || !normalize(ptsB, b, tb)) return false;
+    if (a.size() == 4 && (!general_position(a) || !general_position(b))) return false;
+    double ata[9][9] = {}, vectors[9][9] = {};
+    for (int i = 0; i < 9; ++i) vectors[i][i] = 1.0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        const double x = b[i].x, y = b[i].y, u = a[i].x, v = a[i].y;
+        const double rows[2][9] = {
+            {-x, -y, -1, 0, 0, 0, u*x, u*y, u},
+            {0, 0, 0, -x, -y, -1, v*x, v*y, v}
+        };
+        for (const auto& row : rows) for (int r = 0; r < 9; ++r)
+            for (int c = 0; c < 9; ++c) ata[r][c] += row[r] * row[c];
+    }
+    bool converged = false;
+    for (int iteration = 0; iteration < 4096; ++iteration) {
+        int p = 0, q = 1;
+        double off = 0.0, scale = 0.0;
+        for (int r = 0; r < 9; ++r) {
+            scale = std::max(scale, std::abs(ata[r][r]));
+            for (int c = r + 1; c < 9; ++c) if (std::abs(ata[r][c]) > off) {
+                off = std::abs(ata[r][c]); p = r; q = c;
+            }
+        }
+        if (off <= 1e-13 * std::max(1.0, scale)) { converged = true; break; }
+        const double angle = 0.5 * std::atan2(2.0 * ata[p][q], ata[q][q] - ata[p][p]);
+        const double c = std::cos(angle), s = std::sin(angle);
+        const double app = ata[p][p], aqq = ata[q][q], apq = ata[p][q];
+        for (int k = 0; k < 9; ++k) {
+            if (k != p && k != q) {
+                const double kp = ata[k][p], kq = ata[k][q];
+                ata[k][p] = ata[p][k] = c*kp - s*kq;
+                ata[k][q] = ata[q][k] = s*kp + c*kq;
+            }
+            const double vp = vectors[k][p], vq = vectors[k][q];
+            vectors[k][p] = c*vp - s*vq; vectors[k][q] = s*vp + c*vq;
+        }
+        ata[p][p] = c*c*app - 2*s*c*apq + s*s*aqq;
+        ata[q][q] = s*s*app + 2*s*c*apq + c*c*aqq;
+        ata[p][q] = ata[q][p] = 0.0;
+    }
+    if (!converged) return false;
+    std::array<int, 9> order{{0,1,2,3,4,5,6,7,8}};
+    std::sort(order.begin(), order.end(), [&](int i, int j) { return ata[i][i] < ata[j][j]; });
+    // More than one null direction: underconstrained geometry.
+    if (ata[order[1]][order[1]] <= 1e-10 * std::max(1.0, ata[order[8]][order[8]])) return false;
+    Homography hn, inv_ta;
+    for (int i = 0; i < 9; ++i) hn.h[i] = vectors[i][order[0]];
+    if (!ta.inverse(inv_ta)) return false;
+    Homography candidate = multiply(multiply(inv_ta, hn), tb);
+    double scale = 0.0;
+    for (double value : candidate.h) scale = std::max(scale, std::abs(value));
+    if (!std::isfinite(scale) || scale == 0.0) return false;
+    if (std::abs(candidate.h[8]) > 1e-12 * scale) scale = candidate.h[8];
+    for (double& value : candidate.h) {
+        value /= scale;
+        if (!std::isfinite(value)) return false;
+    }
+    // Singularity check in normalized coordinates avoids translation-dependent scaling.
+    Homography inverse;
+    if (!hn.inverse(inverse)) return false;
+    H = candidate;
+    return true;
+}
+} // namespace
+
+void match_descriptors(const std::vector<Descriptor>& descA, const std::vector<Descriptor>& descB,
+                       std::vector<Match>& matches, const Params& params) {
+    matches.clear();
+    // Ratio test needs two candidates, including ties.
+    if (descA.empty() || descB.size() < 2 || !std::isfinite(params.match_ratio_threshold)
+        || params.match_ratio_threshold <= 0.0f || params.match_ratio_threshold > 1.0f) return;
+    std::vector<int> reverse_best(descB.size(), -1), reverse_distance(descB.size(), 257);
+    std::vector<Match> candidates;
+    for (size_t i = 0; i < descA.size(); ++i) {
+        int best = -1, first = 257, second = 257;
+        for (size_t j = 0; j < descB.size(); ++j) {
+            const int distance = hamming_distance(descA[i], descB[j]);
+            if (distance < first) { second = first; first = distance; best = static_cast<int>(j); }
+            else if (distance < second) second = distance;
+            // Deterministic first-index tie breaking.
+            if (params.match_cross_check && distance < reverse_distance[j]) {
+                reverse_distance[j] = distance; reverse_best[j] = static_cast<int>(i);
+            }
+        }
+        // Multiplication avoids division by zero; duplicate exact matches fail.
+        if (first < params.match_ratio_threshold * second)
+            candidates.emplace_back(static_cast<int>(i), best, static_cast<float>(first));
+    }
+    for (const auto& m : candidates)
+        if (!params.match_cross_check || reverse_best[m.idxB] == m.idxA) matches.push_back(m);
+}
+
+double reproject_error(const Homography& H, const Keypoint& ptA, const Keypoint& ptB) {
+    if (!finite_point(ptA) || !finite_point(ptB)) return kInf;
+    const double z = H.h[6]*ptB.x + H.h[7]*ptB.y + H.h[8];
+    const double scale = std::abs(H.h[6]*ptB.x) + std::abs(H.h[7]*ptB.y) + std::abs(H.h[8]);
+    // Reject projections at infinity instead of clamping their denominator.
+    if (!std::isfinite(z) || std::abs(z) <= 1e-12 * scale || scale == 0.0) return kInf;
+    const double x = (H.h[0]*ptB.x + H.h[1]*ptB.y + H.h[2]) / z;
+    const double y = (H.h[3]*ptB.x + H.h[4]*ptB.y + H.h[5]) / z;
+    const double error = std::hypot(x - ptA.x, y - ptA.y);
+    return std::isfinite(error) ? error : kInf;
+}
+
+bool dlt_4pt(const Keypoint ptsA[4], const Keypoint ptsB[4], Homography& H) {
+    H = Homography::identity();
+    return fit_homography(std::vector<Keypoint>(ptsA, ptsA + 4),
+                          std::vector<Keypoint>(ptsB, ptsB + 4), H);
+}
+
+bool estimate_homography_ransac(const std::vector<Keypoint>& kptsA,
+                                const std::vector<Keypoint>& kptsB,
+                                const std::vector<Match>& matches,
+                                Homography& best_H, std::vector<int>& inlier_indices,
+                                const Params& params) {
+    best_H = Homography::identity(); inlier_indices.clear();
+    if (matches.size() < 4 || params.ransac_iterations <= 0
+        || !std::isfinite(params.ransac_inlier_thresh) || params.ransac_inlier_thresh <= 0.0
+        || !std::isfinite(params.ransac_confidence) || params.ransac_confidence <= 0.0
+        || params.ransac_confidence >= 1.0) return false;
+    for (const auto& m : matches)
+        if (m.idxA < 0 || m.idxB < 0 || static_cast<size_t>(m.idxA) >= kptsA.size()
+            || static_cast<size_t>(m.idxB) >= kptsB.size()
+            || !finite_point(kptsA[m.idxA]) || !finite_point(kptsB[m.idxB])) return false;
+    auto score = [&](const Homography& h, std::vector<int>& inliers) {
+        inliers.clear(); double error = 0.0;
+        for (size_t i = 0; i < matches.size(); ++i) {
+            const auto& m = matches[i];
+            const double e = reproject_error(h, kptsA[m.idxA], kptsB[m.idxB]);
+            if (e < params.ransac_inlier_thresh) {
+                inliers.push_back(static_cast<int>(i)); error += e*e;
+            }
+        }
+        return error;
+    };
+    std::mt19937 rng(0x54524943u); // reproducible CPU baseline
+    std::uniform_int_distribution<size_t> pick(0, matches.size() - 1);
+    int limit = params.ransac_iterations;
+    double best_error = kInf;
+    std::vector<int> candidate_inliers;
+    for (int iteration = 0; iteration < limit; ++iteration) {
+        std::array<size_t, 4> sample{};
+        for (int j = 0; j < 4; ++j) {
+            bool duplicate;
+            do {
+                sample[j] = pick(rng); duplicate = false;
+                for (int k = 0; k < j; ++k) if (sample[k] == sample[j]) duplicate = true;
+            } while (duplicate);
+        }
+        Keypoint a[4], b[4];
+        for (int j = 0; j < 4; ++j) {
+            a[j] = kptsA[matches[sample[j]].idxA]; b[j] = kptsB[matches[sample[j]].idxB];
+        }
+        Homography candidate;
+        if (!dlt_4pt(a, b, candidate)) continue;
+        const double error = score(candidate, candidate_inliers);
+        if (candidate_inliers.size() < 4) continue;
+        if (candidate_inliers.size() > inlier_indices.size()
+            || (candidate_inliers.size() == inlier_indices.size() && error < best_error)) {
+            best_H = candidate; best_error = error; inlier_indices = candidate_inliers;
+            const double ratio = static_cast<double>(inlier_indices.size()) / matches.size();
+            const double miss = 1.0 - std::pow(ratio, 4);
+            if (miss <= 0.0) limit = iteration + 1;
+            else {
+                const double needed = std::ceil(std::log1p(-params.ransac_confidence) / std::log(miss));
+                if (std::isfinite(needed) && needed < limit)
+                    limit = std::max(iteration + 1, static_cast<int>(needed));
+            }
+        }
+    }
+    if (inlier_indices.size() < 4) return false;
+    // Refit on all inliers; accept only more inliers or lower error at equal count.
+    for (int pass = 0; pass < 5; ++pass) {
+        std::vector<Keypoint> a, b;
+        for (int i : inlier_indices) {
+            a.push_back(kptsA[matches[i].idxA]); b.push_back(kptsB[matches[i].idxB]);
+        }
+        Homography refined;
+        if (!fit_homography(a, b, refined)) break;
+        const double error = score(refined, candidate_inliers);
+        if (candidate_inliers.size() < inlier_indices.size()
+            || (candidate_inliers.size() == inlier_indices.size() && error >= best_error)) break;
+        best_H = refined; inlier_indices = candidate_inliers; best_error = error;
+    }
+    return true;
+}
 } // namespace tricore

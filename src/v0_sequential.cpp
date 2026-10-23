@@ -76,9 +76,17 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
     times.stage5_homography_ms = std::chrono::duration<double, std::milli>(t5_end - t5_start).count();
 
     if (!ransac_ok) {
-        std::cerr << "[Warning] RANSAC homography estimation did not find sufficient inliers; using identity.\n";
-        H = Homography::identity();
+        std::cerr << "[Error] RANSAC failed: matches=" << matches.size()
+                  << "; no panorama produced.\n";
+        out = Image{};
+        return false;
     }
+
+    std::cout << "[Geometry] keypoints=" << kptsA.size() << "/" << kptsB.size()
+              << " matches=" << matches.size() << " inliers=" << inliers.size() << "\n";
+    std::cout << "[Geometry] H (B -> A):";
+    for (double value : H.h) std::cout << " " << value;
+    std::cout << "\n";
 
     // ========================================================================
     // Giai đoạn 6: Biến đổi ngược khung vẽ & Hòa trộn dải mềm (Feathering Blend)

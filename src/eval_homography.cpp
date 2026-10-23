@@ -22,9 +22,9 @@ HomographyEvalResult evaluate_homography(const Homography& H_est, const Homograp
     // 1. Đánh giá sai số trên 4 góc của ảnh
     const double corners[4][2] = {
         {0.0, 0.0},
-        {static_cast<double>(width), 0.0},
-        {static_cast<double>(width), static_cast<double>(height)},
-        {0.0, static_cast<double>(height)}
+        {static_cast<double>(width - 1), 0.0},
+        {static_cast<double>(width - 1), static_cast<double>(height - 1)},
+        {0.0, static_cast<double>(height - 1)}
     };
 
     double total_corner_err = 0.0;
@@ -53,10 +53,10 @@ HomographyEvalResult evaluate_homography(const Homography& H_est, const Homograp
     double total_grid_err = 0.0;
     int point_count = 0;
 
-    for (int gy = 1; gy < grid_steps; ++gy) {
-        double py = (static_cast<double>(height) * gy) / grid_steps;
-        for (int gx = 1; gx < grid_steps; ++gx) {
-            double px = (static_cast<double>(width) * gx) / grid_steps;
+    for (int gy = 1; gy <= grid_steps; ++gy) {
+        double py = (static_cast<double>(height - 1) * gy) / (grid_steps + 1);
+        for (int gx = 1; gx <= grid_steps; ++gx) {
+            double px = (static_cast<double>(width - 1) * gx) / (grid_steps + 1);
 
             double x_est = 0.0, y_est = 0.0;
             double x_gt = 0.0, y_gt = 0.0;

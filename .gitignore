@@ -35,3 +35,9 @@ results/stitched/*
 # OS generated files
 .DS_Store
 Thumbs.db
+
+# Gói ZIP tạo để chạy Colab
+outputs/colab/
+
+# Log chạy thử
+*.log

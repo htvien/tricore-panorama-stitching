@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <tuple>
 
 #include "common.h"
 #include "versions.h"
@@ -114,7 +115,7 @@ static void print_usage(const char* prog) {
     std::cout << "Usage:\n";
     std::cout << "  " << prog << " <left_image> <right_image> <output_image> --version <0|1|2|...> [--runs N]\n\n";
     std::cout << "Evaluation Mode:\n";
-    std::cout << "  " << prog << " --eval-synthetic <test_image> <H_gt_file>\n\n";
+    std::cout << "  " << prog << " --eval-synthetic <test_image> <H_gt_file> [--max-error-px E]\n\n";
     std::cout << "Registered Versions:\n";
     for (int i = 0; i < kNumVersions; ++i) {
         std::cout << "  Version " << kVersionRegistry[i].id << " ["
@@ -130,7 +131,8 @@ static void print_usage(const char* prog) {
 // Bộ xử lý chế độ đánh giá sai số Homography trên ảnh tổng hợp
 // ============================================================================
 
-static int run_synthetic_eval(const std::string& img_path, const std::string& h_gt_path) {
+static int run_synthetic_eval(const std::string& img_path, const std::string& h_gt_path,
+                              double max_error_px) {
     std::cout << "=====================================================\n";
     std::cout << " Synthetic Homography Evaluation Mode\n";
     std::cout << "=====================================================\n";
@@ -148,16 +150,66 @@ static int run_synthetic_eval(const std::string& img_path, const std::string& h_
     std::cout << "[Info] Loaded test image: " << img.width << "x" << img.height << "\n";
     std::cout << "[Info] Ground truth H matrix loaded.\n";
 
-    // Phép biến dạng cặp ảnh nhân tạo bằng H_gt nhằm đánh giá độ chính xác thuật toán
-    // Khi kiểm tra khung cơ bản (skeleton), so sánh với ma trận đơn vị hoặc H ước lượng
-    Homography H_est = Homography::identity();
+    // H_gt maps B -> A, so construct B(x,y) by sampling A(H_gt * [x,y,1]).
+    // Black pixels outside A are retained; this synthetic mode measures stages 1-5,
+    // independently of Stage 6 blending.
+    Homography inverse;
+    for (double v : H_gt.h) if (!std::isfinite(v)) {
+        std::cerr << "[Error] Non-finite ground truth.\n"; return EXIT_FAILURE;
+    }
+    if (!H_gt.inverse(inverse)) {
+        std::cerr << "[Error] Singular ground truth.\n"; return EXIT_FAILURE;
+    }
+    Image synthetic(img.width, img.height, 3);
+    for (int y = 0; y < synthetic.height; ++y) for (int x = 0; x < synthetic.width; ++x) {
+        const double z = H_gt.h[6]*x + H_gt.h[7]*y + H_gt.h[8];
+        if (std::abs(z) < 1e-12) continue;
+        double ax, ay; H_gt.apply(x, y, ax, ay);
+        if (!std::isfinite(ax) || !std::isfinite(ay) || ax < 0 || ay < 0
+            || ax > img.width - 1 || ay > img.height - 1) continue;
+        const int x0 = static_cast<int>(std::floor(ax)), y0 = static_cast<int>(std::floor(ay));
+        const int x1 = std::min(x0 + 1, img.width - 1), y1 = std::min(y0 + 1, img.height - 1);
+        const double fx = ax - x0, fy = ay - y0;
+        for (int c = 0; c < 3; ++c) {
+            const double top = (1-fx)*img.at(x0,y0,c) + fx*img.at(x1,y0,c);
+            const double bottom = (1-fx)*img.at(x0,y1,c) + fx*img.at(x1,y1,c);
+            synthetic.at(x,y,c) = static_cast<uint8_t>(std::lround((1-fy)*top + fy*bottom));
+        }
+    }
+    Params params;
+    Image grayA, grayB, blurA, blurB;
+    to_gray(img, grayA); to_gray(synthetic, grayB);
+    gaussian_blur(grayA, blurA, params.blur_sigma, params.blur_radius);
+    gaussian_blur(grayB, blurB, params.blur_sigma, params.blur_radius);
+    std::vector<Keypoint> a, b;
+    std::vector<Descriptor> da, db;
+    detect_keypoints(blurA, a, params); detect_keypoints(blurB, b, params);
+    compute_descriptors(blurA, a, da, params); compute_descriptors(blurB, b, db, params);
+    std::vector<Match> matches;
+    match_descriptors(da, db, matches, params);
+    Homography H_est;
+    std::vector<int> inliers;
+    if (!estimate_homography_ransac(a, b, matches, H_est, inliers, params)) {
+        std::cerr << "[Error] Synthetic estimation failed; matches=" << matches.size() << "\n";
+        return EXIT_FAILURE;
+    }
+    std::cout << "Matches: " << matches.size() << " | Inliers: " << inliers.size() << "\n";
+    std::cout << "H_est (B -> A):";
+    for (double v : H_est.h) std::cout << " " << v;
+    std::cout << "\n";
     HomographyEvalResult eval = evaluate_homography(H_est, H_gt, img.width, img.height);
 
     std::cout << "Mean Corner Reprojection Error : " << eval.mean_corner_error_px << " px\n";
     std::cout << "Max Corner Reprojection Error  : " << eval.max_corner_error_px << " px\n";
     std::cout << "Mean Grid (10x10) Error        : " << eval.mean_grid_error_px << " px\n";
+    const bool passed = eval.success && std::isfinite(eval.mean_grid_error_px)
+                        && std::isfinite(eval.max_corner_error_px)
+                        && eval.max_corner_error_px <= max_error_px
+                        && eval.mean_grid_error_px <= max_error_px;
+    std::cout << "Synthetic " << (passed ? "PASS" : "FAIL")
+              << " (max corner and mean grid <= " << max_error_px << " px)\n";
     std::cout << "=====================================================\n";
-    return EXIT_SUCCESS;
+    return passed ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 // ============================================================================
@@ -177,7 +229,18 @@ int main(int argc, char** argv) {
             std::cerr << "Usage: " << argv[0] << " --eval-synthetic <test_image> <H_gt_file>\n";
             return EXIT_FAILURE;
         }
-        return run_synthetic_eval(argv[2], argv[3]);
+        double max_error_px = 3.0;
+        if (argc != 4) {
+            if (argc != 6 || std::string(argv[4]) != "--max-error-px") {
+                std::cerr << "[Error] Expected [--max-error-px E].\n"; return EXIT_FAILURE;
+            }
+            char* end = nullptr;
+            max_error_px = std::strtod(argv[5], &end);
+            if (end == argv[5] || *end != '\0' || !std::isfinite(max_error_px) || max_error_px <= 0) {
+                std::cerr << "[Error] max-error-px must be positive and finite.\n"; return EXIT_FAILURE;
+            }
+        }
+        return run_synthetic_eval(argv[2], argv[3], max_error_px);
     }
 
     // Cú pháp dòng lệnh thông thường: ./stitch <left_image> <right_image> <output_image> --version <0|1|2|...> [--runs N]

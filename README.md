@@ -111,6 +111,21 @@ cl /std:c++17 /O2 /EHsc /Iinclude /Isrc /TP ^
 ./stitch --eval-synthetic <ảnh_kiểm_thử> <file_H_gt>
 ```
 
+Chế độ này tạo ảnh B từ ảnh A theo `H_gt` (hướng B → A), chạy Stage 1–5
+để ước lượng `H_est` và báo sai số thực tế. Mặc định thất bại nếu sai số góc
+lớn nhất hoặc sai số lưới trung bình vượt 3 pixel; thay bằng `--max-error-px E`.
+
+### Kiểm thử Stage 4–5 (Nguyễn Kim Quốc)
+
+Trên Windows PowerShell, chạy từ thư mục dự án:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test_stage45.ps1 -Integration
+```
+
+Xem [hướng dẫn test Stage 4–5](docs/testing-stage45.md) để chạy unit test,
+test ảnh thật, synthetic, đọc matches/inliers và hiểu giới hạn thuật toán.
+
 ---
 
 ## 6. Định Dạng Đầu Ra

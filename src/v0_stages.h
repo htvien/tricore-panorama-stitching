@@ -55,7 +55,8 @@ double reproject_error(const Homography& H, const Keypoint& ptA, const Keypoint&
 /**
  * @brief Hàm bổ trợ Giai đoạn 5: Thuật toán biến đổi tuyến tính trực tiếp 4 điểm (4-Point DLT) để giải ma trận homography 3x3.
  */
-void dlt_4pt(const Keypoint ptsA[4], const Keypoint ptsB[4], Homography& H);
+// False cho mẫu suy biến/không hữu hạn; H được reset identity khi thất bại.
+bool dlt_4pt(const Keypoint ptsA[4], const Keypoint ptsB[4], Homography& H);
 
 /**
  * @brief Giai đoạn 5: Ước lượng ma trận homography bền vững bằng thuật toán RANSAC từ các cặp điểm so khớp.
