@@ -1,0 +1,110 @@
+"""Render planar/cylindrical with the same inputs/H; preserve official V0 artifacts.
+
+python scripts/compare_projections.py --build
+python scripts/compare_projections.py --sites 36 77 --focal-ratio 0.7
+"""
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+
+from PIL import Image, ImageDraw
+from midterm_workflow import ROOT, CORE, command
+
+
+def build(directory):
+    compiler = shutil.which('nvcc') or shutil.which('g++') or shutil.which('clang++')
+    if not compiler:
+        raise RuntimeError('Need nvcc, g++ or clang++ in PATH.')
+    suffix = '.exe' if os.name == 'nt' else ''
+    flags = [compiler, '-std=c++17', '-O2', '-Iinclude', '-Isrc']
+    binary = directory / ('stitch' + suffix)
+    lang = [] if Path(compiler).stem == 'nvcc' else ['-x', 'c++']
+    command(flags + lang + ['src/main.cu', 'src/stb_impl.cpp', *CORE, '-o', binary])
+    for name, sources in [
+        ('stage13_smoke_test', ['tests/stage13_smoke_test.cpp', 'src/v0_stage1_3.cpp']),
+        ('stage45_test', ['tests/stage45_test.cpp', 'src/v0_stage4_5.cpp']),
+        ('stage45_pipeline_test', ['tests/stage45_pipeline_test.cpp', *CORE])]:
+        test = directory / (name + suffix)
+        command(flags + sources + ['-o', test])
+        command([test])
+    return binary
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build', action='store_true')
+    parser.add_argument('--binary', type=Path)
+    parser.add_argument('--sites', nargs='+', default=['36', '77', 'classroom', 'challenge'])
+    parser.add_argument('--width', type=int, default=1280)
+    parser.add_argument('--focal-ratio', type=float, default=1.0,
+                        help='Focal length / input width; uncalibrated trial, default 1')
+    parser.add_argument('--output-dir', type=Path, default=ROOT/'results/projections')
+    args = parser.parse_args()
+    import math
+    if args.width <= 0 or not math.isfinite(args.focal_ratio) or args.focal_ratio <= 0:
+        parser.error('width and focal-ratio must be positive and finite')
+    directory = args.output_dir.resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    binary = args.binary or directory/('stitch.exe' if os.name == 'nt' else 'stitch')
+    if args.build:
+        binary = build(directory)
+    if not binary.is_file():
+        parser.error('Missing binary; use --build or --binary PATH')
+    focal = args.width * args.focal_ratio
+    rows, panels = [], []
+    for site in args.sites:
+        paths = [ROOT/f'data/benchmark/{site}_{side}_{args.width}.jpg' for side in ['left', 'right']]
+        images, geometries = [], []
+        for mode in ['planar', 'cylindrical']:
+            stem = f'{site}_{args.width}_{mode}'
+            output = directory/f'{stem}.png'
+            opts = ['--focal-px', str(focal)] if mode == 'cylindrical' else []
+            result = command([binary.resolve(), *paths, output, '--version', '0', '--runs', '1',
+                              '--projection', mode, *opts], show=False, must_succeed=False)
+            (directory/f'{stem}.log').write_text(result.stdout+result.stderr, encoding='utf-8')
+            result.check_returncode()
+            geometry = re.findall(r'^\[Geometry\].*$', result.stdout, re.M)
+            geometries.append(geometry)
+            with Image.open(output) as im:
+                images.append(im.convert('RGB'))
+            rows.append(dict(site=site, projection=mode, focal_px=focal if opts else None,
+                             dimensions=images[-1].size, geometry=geometry,
+                             input_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths},
+                             output=output.name))
+        if geometries[0] != geometries[1]:
+            raise RuntimeError(f'{site}: geometry changed between projections')
+        # Same scale on both sides: preserve aspect ratio, no independent stretching.
+        scale = min(700/max(i.width for i in images), 400/max(i.height for i in images), 1)
+        height = round(max(i.height for i in images)*scale)+55
+        panel = Image.new('RGB', (1460, height), '#202630')
+        draw = ImageDraw.Draw(panel)
+        for col, (mode, im) in enumerate(zip(['planar', 'cylindrical'], images)):
+            label = f'{site} | {mode} | {im.width} x {im.height}'
+            if col: label += f' | f={focal:g}px'
+            draw.text((15+col*730, 10), label, fill='white')
+            thumb = im.resize((max(1, round(im.width*scale)), max(1, round(im.height*scale))), Image.Resampling.LANCZOS)
+            panel.paste(thumb, (15+col*730, 40))
+        panel.save(directory/f'{site}_{args.width}_comparison.png')
+        panels.append(panel)
+        print(f'{site}: planar {images[0].size}, cylindrical {images[1].size}; identical H/matches')
+    gallery = Image.new('RGB', (1460, sum(p.height for p in panels)), '#202630')
+    offset = 0
+    for panel in panels:
+        gallery.paste(panel, (0, offset)); offset += panel.height
+    gallery.save(directory/'comparison.png')
+    report = dict(method='Same image-space H; output rays projected to cylinder about camera A',
+                  focal_assumption='uncalibrated trial; square pixels, centre of A, front hemisphere',
+                  runs='1 warm-up + 1 measured run; visual experiment, not official benchmark',
+                  source_sha256={str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
+                                 for p in sorted((ROOT/'src').glob('*')) if p.is_file()},
+                  rows=rows)
+    (directory/'comparison.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+    print(f'Gallery: {directory / "comparison.png"}')
+
+
+if __name__ == '__main__':
+    main()

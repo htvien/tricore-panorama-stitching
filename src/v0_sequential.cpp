@@ -21,6 +21,7 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
     // Đặt lại cấu trúc lưu thông số thời gian
     times = StageTimes{};
     times.transfer_ms = 0.0; // V0 chạy hoàn toàn trên CPU: chi phí truyền dữ liệu bằng 0
+    const auto total_start = Clock::now();
 
     // Bộ đệm trung gian giữa các giai đoạn (tách riêng từng ảnh để hỗ trợ nạp dữ liệu song song trong CUDA V1/V2)
     Image grayA, grayB;
@@ -84,27 +85,22 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
         return false;
     }
 
+    // ========================================================================
+    // Giai đoạn 6: Biến đổi ngược khung vẽ & Hòa trộn dải mềm (Feathering Blend)
+    // ========================================================================
+    auto t6_start = Clock::now();
+    if (!warp_and_blend(A, B, H, out, params)) return false;
+    auto t6_end = Clock::now();
+    times.stage6_warp_blend_ms = std::chrono::duration<double, std::milli>(t6_end - t6_start).count();
+
+    // End-to-end computation includes control/allocation between stages, but
+    // excludes disk I/O and diagnostic printing. Stage sum remains derivable.
+    times.total_ms = std::chrono::duration<double, std::milli>(Clock::now()-total_start).count();
     std::cout << "[Geometry] keypoints=" << kptsA.size() << "/" << kptsB.size()
               << " matches=" << matches.size() << " inliers=" << inliers.size() << "\n";
     std::cout << "[Geometry] H (B -> A):";
     for (double value : H.h) std::cout << " " << value;
     std::cout << "\n";
-
-    // ========================================================================
-    // Giai đoạn 6: Biến đổi ngược khung vẽ & Hòa trộn dải mềm (Feathering Blend)
-    // ========================================================================
-    auto t6_start = Clock::now();
-    warp_and_blend(A, B, H, out, params);
-    auto t6_end = Clock::now();
-    times.stage6_warp_blend_ms = std::chrono::duration<double, std::milli>(t6_end - t6_start).count();
-
-    // Tổng thời gian xử lý là tổng thời gian của các giai đoạn tính toán
-    times.total_ms = times.stage1_gray_blur_ms +
-                     times.stage2_keypoint_ms  +
-                     times.stage3_descriptor_ms +
-                     times.stage4_matching_ms  +
-                     times.stage5_homography_ms +
-                     times.stage6_warp_blend_ms;
 
     return true;
 }

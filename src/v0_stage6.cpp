@@ -28,7 +28,8 @@ namespace {
 constexpr double kEps = 1e-9;
 // Canvas hợp lý không thể lớn hơn nhiều so với hai ảnh đặt cạnh nhau;
 // vượt ngưỡng này coi như homography bị lỗi.
-constexpr double kMaxCanvasScale = 4.0;
+constexpr double kMaxCanvasScale = 8.0;
+constexpr double kMaxCanvasPixels = 100000000.0; // 300 MB RGB hard allocation cap
 
 // ---- Truy cập ma trận homography ----
 // GIẢ ĐỊNH: Homography lưu 9 phần tử theo hàng trong thành viên h[9] (H[r][c] = h[3*r + c]).
@@ -108,18 +109,6 @@ inline float border_distance(double x, double y, int width, int height) {
     return static_cast<float>(std::min(dx, dy)) + 1.0f;
 }
 
-// Phương án dự phòng khi H không dùng được: xuất ảnh A để pipeline vẫn ghi ra được file.
-void copy_image_a(const Image& A, Image& out) {
-    out.allocate(A.width, A.height, 3);
-    for (int y = 0; y < A.height; ++y) {
-        for (int x = 0; x < A.width; ++x) {
-            for (int c = 0; c < 3; ++c) {
-                out.at(x, y, c) = static_cast<uint8_t>(channel_value(A, x, y, c));
-            }
-        }
-    }
-}
-
 } // namespace
 
 // ============================================================================
@@ -130,20 +119,25 @@ void copy_image_a(const Image& A, Image& out) {
  * @param B      Ảnh cần uốn sang hệ tọa độ của A.
  * @param H      Homography ánh xạ tọa độ ảnh B sang ảnh A.
  * @param out    Ảnh panorama (3 kênh). Vùng không thuộc ảnh nào để màu đen.
- * @param params Tham số thuật toán (V0 chưa dùng, giữ để chữ ký các stage đồng nhất).
+ * @param params Output surface and focal length; estimator remains unchanged.
  */
-void warp_and_blend(const Image& A, const Image& B, const Homography& H, Image& out, const Params& params) {
-    (void)params;
-
+bool warp_and_blend(const Image& A, const Image& B, const Homography& H, Image& out, const Params& params) {
     if (A.empty() || B.empty()) {
         out = Image{};
-        return;
+        return false;
     }
+    const double focal = params.focal_px == 0.0 ? A.width : params.focal_px;
+    if (params.cylindrical && (!std::isfinite(focal) || focal <= 0)) {
+        out = Image{};
+        return false;
+    }
+    const double cx = (A.width - 1) * 0.5, cy = (A.height - 1) * 0.5;
 
     Mat3 h_forward{};
     for (int r = 0; r < 3; ++r) {
         for (int c = 0; c < 3; ++c) {
             h_forward.m[3 * r + c] = h_at(H, r, c);
+            if (!std::isfinite(h_forward.m[3*r+c])) { out = Image{}; return false; }
         }
     }
 
@@ -159,8 +153,13 @@ void warp_and_blend(const Image& A, const Image& B, const Homography& H, Image& 
     double max_x = static_cast<double>(A.width - 1);
     double max_y = static_cast<double>(A.height - 1);
     bool valid = true;
+    double previous_w = 0.0;
     for (const auto& corner : corners) {
         double px = 0.0, py = 0.0;
+        const double w = h_forward.m[6]*corner[0] + h_forward.m[7]*corner[1] + h_forward.m[8];
+        // A horizon crossing the source rectangle has unbounded canvas extent.
+        if (previous_w != 0.0 && std::signbit(w) != std::signbit(previous_w)) valid = false;
+        previous_w = w;
         if (!project(h_forward, corner[0], corner[1], px, py) || !std::isfinite(px) || !std::isfinite(py)) {
             valid = false;
             break;
@@ -172,20 +171,47 @@ void warp_and_blend(const Image& A, const Image& B, const Homography& H, Image& 
     }
 
     // 2. Kích thước canvas và độ lệch (offset) của gốc tọa độ.
-    const long long origin_x = static_cast<long long>(std::floor(min_x));
-    const long long origin_y = static_cast<long long>(std::floor(min_y));
-    const double canvas_w_d = std::ceil(max_x) - std::floor(min_x) + 1.0;
-    const double canvas_h_d = std::ceil(max_y) - std::floor(min_y) + 1.0;
-    const double max_pixels = kMaxCanvasScale * static_cast<double>(A.width + B.width) *
-                              static_cast<double>(std::max(A.height, B.height));
+    double canvas_w_d = std::ceil(max_x) - std::floor(min_x) + 1.0;
+    double canvas_h_d = std::ceil(max_y) - std::floor(min_y) + 1.0;
+    const double max_pixels = std::min(kMaxCanvasPixels,
+        kMaxCanvasScale * static_cast<double>(A.width + B.width) *
+        static_cast<double>(std::max(A.height, B.height)));
 
     Mat3 h_inverse{};
-    if (!valid || !invert3x3(h_forward, h_inverse) || canvas_w_d * canvas_h_d > max_pixels) {
-        std::cerr << "[WARN] Stage 6: homography không dùng được (suy biến hoặc canvas quá lớn); "
-                     "kết quả chỉ gồm ảnh A.\n";
-        copy_image_a(A, out);
-        return;
+    if (!valid || !invert3x3(h_forward, h_inverse) || !std::isfinite(canvas_w_d * canvas_h_d)
+        || canvas_w_d <= 0 || canvas_h_d <= 0 || canvas_w_d * canvas_h_d > max_pixels) {
+        std::cerr << "[Error] Stage 6: invalid homography or excessive canvas; no panorama.\n";
+        out = Image{};
+        return false;
     }
+
+    if (params.cylindrical) {
+        // Project rays of the common A plane onto a cylinder about A's optical
+        // centre: u=cx+f*atan((x-cx)/f), v=cy+(y-cy)/hypot(1,(x-cx)/f).
+        // Bound the ENTIRE planar rectangle, not just its four corners: v can
+        // attain an extremum at x=cx along an edge. Conservative empty corners
+        // are intentional; no content is cropped and black RGB is valid data.
+        const double nearest_x = std::max(min_x, std::min(cx, max_x));
+        const double scale_max = 1.0 / std::hypot(1.0, (nearest_x-cx)/focal);
+        const double scale_min = std::min(1.0/std::hypot(1.0, (min_x-cx)/focal),
+                                          1.0/std::hypot(1.0, (max_x-cx)/focal));
+        const double ys[] = {(min_y-cy)*scale_min, (min_y-cy)*scale_max,
+                             (max_y-cy)*scale_min, (max_y-cy)*scale_max};
+        min_x = cx + focal * std::atan((min_x-cx)/focal);
+        max_x = cx + focal * std::atan((max_x-cx)/focal);
+        min_y = cy + *std::min_element(ys, ys+4);
+        max_y = cy + *std::max_element(ys, ys+4);
+        canvas_w_d = std::ceil(max_x) - std::floor(min_x) + 1;
+        canvas_h_d = std::ceil(max_y) - std::floor(min_y) + 1;
+        if (!std::isfinite(canvas_w_d*canvas_h_d) || canvas_w_d <= 0 || canvas_h_d <= 0
+            || canvas_w_d*canvas_h_d > max_pixels) {
+            out = Image{};
+            return false;
+        }
+    }
+
+    const long long origin_x = static_cast<long long>(std::floor(min_x));
+    const long long origin_y = static_cast<long long>(std::floor(min_y));
 
     const int canvas_w = static_cast<int>(canvas_w_d);
     const int canvas_h = static_cast<int>(canvas_h_d);
@@ -193,11 +219,19 @@ void warp_and_blend(const Image& A, const Image& B, const Homography& H, Image& 
 
     // 3. Duyệt từng pixel của canvas: lấy màu A trực tiếp, lấy màu B qua H^-1, rồi hòa trộn.
     for (int dy = 0; dy < canvas_h; ++dy) {
-        const long long ay = origin_y + dy;
         for (int dx = 0; dx < canvas_w; ++dx) {
-            const long long ax = origin_x + dx;
+            double ax = static_cast<double>(origin_x + dx);
+            double ay = static_cast<double>(origin_y + dy);
+            if (params.cylindrical) {
+                const double theta = (ax-cx)/focal;
+                // Rounded canvas may include columns beyond the finite front
+                // hemisphere. Do not let tan wrap these back into the image.
+                if (std::abs(theta) >= std::acos(-1.0)*0.5) continue;
+                ax = cx + focal*std::tan(theta);
+                ay = cy + (ay-cy)/std::cos(theta);
+            }
 
-            const bool in_a = ax >= 0 && ax < A.width && ay >= 0 && ay < A.height;
+            const bool in_a = ax >= 0 && ax <= A.width-1 && ay >= 0 && ay <= A.height-1;
 
             double bx = 0.0, by = 0.0;
             bool in_b = project(h_inverse, static_cast<double>(ax), static_cast<double>(ay), bx, by);
@@ -227,7 +261,8 @@ void warp_and_blend(const Image& A, const Image& B, const Homography& H, Image& 
             for (int c = 0; c < 3; ++c) {
                 float value = 0.0f;
                 if (in_a) {
-                    value += weight_a * channel_value(A, static_cast<int>(ax), static_cast<int>(ay), c);
+                    value += weight_a * (params.cylindrical ? sample_bilinear(A, ax, ay, c)
+                        : channel_value(A, static_cast<int>(ax), static_cast<int>(ay), c));
                 }
                 if (in_b) {
                     value += weight_b * sample_bilinear(B, bx, by, c);
@@ -236,6 +271,7 @@ void warp_and_blend(const Image& A, const Image& B, const Homography& H, Image& 
             }
         }
     }
+    return true;
 }
 
 } // namespace tricore

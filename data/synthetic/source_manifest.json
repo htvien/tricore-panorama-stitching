@@ -1,0 +1,13 @@
+{
+  "source": "data/raw/para.jpg",
+  "source_sha256": "90ef26b26ae6c2dc3a45afb8b9f8d5b0fbc38145c0324767bc6f9554de758339",
+  "oriented_size": [
+    4032,
+    2268
+  ],
+  "output": "data\\synthetic\\source_1280.jpg",
+  "size": [
+    1280,
+    720
+  ]
+}

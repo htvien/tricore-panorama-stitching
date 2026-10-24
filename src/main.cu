@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <tuple>
+#include <filesystem>
 
 #include "common.h"
 #include "versions.h"
@@ -115,7 +116,7 @@ static void print_usage(const char* prog) {
     std::cout << "Usage:\n";
     std::cout << "  " << prog << " <left_image> <right_image> <output_image> --version <0|1|2|...> [--runs N]\n\n";
     std::cout << "Evaluation Mode:\n";
-    std::cout << "  " << prog << " --eval-synthetic <test_image> <H_gt_file> [--max-error-px E]\n\n";
+    std::cout << "  " << prog << " --eval-synthetic <test_image> <H_warp_file> [--max-error-px E] [--save-synthetic DIR]\n\n";
     std::cout << "Registered Versions:\n";
     for (int i = 0; i < kNumVersions; ++i) {
         std::cout << "  Version " << kVersionRegistry[i].id << " ["
@@ -125,6 +126,8 @@ static void print_usage(const char* prog) {
     std::cout << "\nOptions:\n";
     std::cout << "  --version <V>  Algorithm optimization tier (0: Sequential CPU)\n";
     std::cout << "  --runs <N>     Number of timed benchmark repetitions (default: 5)\n";
+    std::cout << "  --projection <planar|cylindrical>  Output surface (default: planar)\n";
+    std::cout << "  --focal-px <F> Positive focal length in input pixels; cylindrical only (default: A width)\n";
 }
 
 // ============================================================================
@@ -132,7 +135,7 @@ static void print_usage(const char* prog) {
 // ============================================================================
 
 static int run_synthetic_eval(const std::string& img_path, const std::string& h_gt_path,
-                              double max_error_px) {
+                              double max_error_px, const std::string& artifact_dir) {
     std::cout << "=====================================================\n";
     std::cout << " Synthetic Homography Evaluation Mode\n";
     std::cout << "=====================================================\n";
@@ -150,35 +153,27 @@ static int run_synthetic_eval(const std::string& img_path, const std::string& h_
     std::cout << "[Info] Loaded test image: " << img.width << "x" << img.height << "\n";
     std::cout << "[Info] Ground truth H matrix loaded.\n";
 
-    // H_gt maps B -> A, so construct B(x,y) by sampling A(H_gt * [x,y,1]).
-    // Black pixels outside A are retained; this synthetic mode measures stages 1-5,
-    // independently of Stage 6 blending.
-    Homography inverse;
-    for (double v : H_gt.h) if (!std::isfinite(v)) {
-        std::cerr << "[Error] Non-finite ground truth.\n"; return EXIT_FAILURE;
+    const Homography H_warp = H_gt;
+    Image reference, synthetic;
+    if (!make_synthetic_pair(img, H_warp, reference, synthetic, H_gt)) {
+        std::cerr << "[Error] Cannot construct crop + warp synthetic pair.\n";
+        return EXIT_FAILURE;
     }
-    if (!H_gt.inverse(inverse)) {
-        std::cerr << "[Error] Singular ground truth.\n"; return EXIT_FAILURE;
-    }
-    Image synthetic(img.width, img.height, 3);
-    for (int y = 0; y < synthetic.height; ++y) for (int x = 0; x < synthetic.width; ++x) {
-        const double z = H_gt.h[6]*x + H_gt.h[7]*y + H_gt.h[8];
-        if (std::abs(z) < 1e-12) continue;
-        double ax, ay; H_gt.apply(x, y, ax, ay);
-        if (!std::isfinite(ax) || !std::isfinite(ay) || ax < 0 || ay < 0
-            || ax > img.width - 1 || ay > img.height - 1) continue;
-        const int x0 = static_cast<int>(std::floor(ax)), y0 = static_cast<int>(std::floor(ay));
-        const int x1 = std::min(x0 + 1, img.width - 1), y1 = std::min(y0 + 1, img.height - 1);
-        const double fx = ax - x0, fy = ay - y0;
-        for (int c = 0; c < 3; ++c) {
-            const double top = (1-fx)*img.at(x0,y0,c) + fx*img.at(x1,y0,c);
-            const double bottom = (1-fx)*img.at(x0,y1,c) + fx*img.at(x1,y1,c);
-            synthetic.at(x,y,c) = static_cast<uint8_t>(std::lround((1-fy)*top + fy*bottom));
-        }
+    std::cout << "[Synthetic] two overlapping 75%-width crops; warp B_crop -> B_warped\n";
+    std::cout << "[Synthetic] H_gt = T_crop * inverse(H_warp), B_warped -> A\n";
+    std::cout << "H_gt:";
+    for (double v : H_gt.h) std::cout << " " << v;
+    std::cout << "\n";
+    if (!artifact_dir.empty()) {
+        std::error_code error;
+        std::filesystem::create_directories(artifact_dir, error);
+        if (error || !save_image(artifact_dir + "/A.png", reference)
+            || !save_image(artifact_dir + "/B.png", synthetic)
+            || !save_homography_file(artifact_dir + "/H_gt.txt", H_gt)) return EXIT_FAILURE;
     }
     Params params;
     Image grayA, grayB, blurA, blurB;
-    to_gray(img, grayA); to_gray(synthetic, grayB);
+    to_gray(reference, grayA); to_gray(synthetic, grayB);
     gaussian_blur(grayA, blurA, params.blur_sigma, params.blur_radius);
     gaussian_blur(grayB, blurB, params.blur_sigma, params.blur_radius);
     std::vector<Keypoint> a, b;
@@ -197,11 +192,20 @@ static int run_synthetic_eval(const std::string& img_path, const std::string& h_
     std::cout << "H_est (B -> A):";
     for (double v : H_est.h) std::cout << " " << v;
     std::cout << "\n";
-    HomographyEvalResult eval = evaluate_homography(H_est, H_gt, img.width, img.height);
+    HomographyEvalResult eval = evaluate_homography(H_est, H_gt, reference.width, reference.height);
 
     std::cout << "Mean Corner Reprojection Error : " << eval.mean_corner_error_px << " px\n";
     std::cout << "Max Corner Reprojection Error  : " << eval.max_corner_error_px << " px\n";
     std::cout << "Mean Grid (10x10) Error        : " << eval.mean_grid_error_px << " px\n";
+    std::cout << "EVAL," << matches.size() << "," << inliers.size() << ","
+              << eval.mean_corner_error_px << "," << eval.max_corner_error_px << ","
+              << eval.mean_grid_error_px << "\n";
+    if (!artifact_dir.empty()) {
+        Image panorama;
+        if (!warp_and_blend(reference, synthetic, H_est, panorama, params)
+            || !save_image(artifact_dir + "/panorama.png", panorama)
+            || !save_homography_file(artifact_dir + "/H_est.txt", H_est)) return EXIT_FAILURE;
+    }
     const bool passed = eval.success && std::isfinite(eval.mean_grid_error_px)
                         && std::isfinite(eval.max_corner_error_px)
                         && eval.max_corner_error_px <= max_error_px
@@ -230,17 +234,21 @@ int main(int argc, char** argv) {
             return EXIT_FAILURE;
         }
         double max_error_px = 3.0;
-        if (argc != 4) {
-            if (argc != 6 || std::string(argv[4]) != "--max-error-px") {
-                std::cerr << "[Error] Expected [--max-error-px E].\n"; return EXIT_FAILURE;
+        std::string artifact_dir;
+        for (int i = 4; i < argc; ++i) {
+            const std::string option = argv[i];
+            if (option == "--save-synthetic" && i+1 < argc) { artifact_dir = argv[++i]; continue; }
+            if (option != "--max-error-px" || i+1 >= argc) {
+                std::cerr << "[Error] Expected --max-error-px E or --save-synthetic DIR.\n"; return EXIT_FAILURE;
             }
             char* end = nullptr;
-            max_error_px = std::strtod(argv[5], &end);
-            if (end == argv[5] || *end != '\0' || !std::isfinite(max_error_px) || max_error_px <= 0) {
+            const char* value = argv[++i];
+            max_error_px = std::strtod(value, &end);
+            if (end == value || *end != '\0' || !std::isfinite(max_error_px) || max_error_px <= 0) {
                 std::cerr << "[Error] max-error-px must be positive and finite.\n"; return EXIT_FAILURE;
             }
         }
-        return run_synthetic_eval(argv[2], argv[3], max_error_px);
+        return run_synthetic_eval(argv[2], argv[3], max_error_px, artifact_dir);
     }
 
     // Cú pháp dòng lệnh thông thường: ./stitch <left_image> <right_image> <output_image> --version <0|1|2|...> [--runs N]
@@ -255,6 +263,8 @@ int main(int argc, char** argv) {
 
     int target_version = -1;
     int num_runs = 5;
+    Params params;
+    bool focal_given = false;
 
     // Phân tích các tham số tùy chọn bắt đầu từ argv[4]
     for (int i = 4; i < argc; ++i) {
@@ -263,6 +273,22 @@ int main(int argc, char** argv) {
             target_version = std::atoi(argv[++i]);
         } else if (arg == "--runs" && i + 1 < argc) {
             num_runs = std::max(1, std::atoi(argv[++i]));
+        } else if (arg == "--projection" && i + 1 < argc) {
+            const std::string surface = argv[++i];
+            if (surface != "planar" && surface != "cylindrical") {
+                std::cerr << "[Error] projection must be planar or cylindrical.\n";
+                return EXIT_FAILURE;
+            }
+            params.cylindrical = surface == "cylindrical";
+        } else if (arg == "--focal-px" && i + 1 < argc) {
+            char* end = nullptr;
+            const char* value = argv[++i];
+            params.focal_px = std::strtod(value, &end);
+            if (end == value || *end != '\0' || !std::isfinite(params.focal_px) || params.focal_px <= 0) {
+                std::cerr << "[Error] focal-px must be positive and finite.\n";
+                return EXIT_FAILURE;
+            }
+            focal_given = true;
         } else {
             std::cerr << "[Error] Unrecognized or incomplete argument: " << arg << "\n";
             print_usage(argv[0]);
@@ -270,6 +296,10 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (focal_given && !params.cylindrical) {
+        std::cerr << "[Error] focal-px requires --projection cylindrical.\n";
+        return EXIT_FAILURE;
+    }
     if (target_version < 0) {
         std::cerr << "[Error] Mandatory option '--version <V>' missing.\n";
         print_usage(argv[0]);
@@ -302,7 +332,9 @@ int main(int argc, char** argv) {
     std::cout << "[Setup] Benchmark target: Version " << ver_info->id << " (" << ver_info->name << ")\n";
     std::cout << "[Setup] Number of runs  : 1 warm-up + " << num_runs << " timed runs\n";
 
-    Params params;
+    std::cout << "[Projection] " << (params.cylindrical ? "cylindrical" : "planar");
+    if (params.cylindrical) std::cout << " focal_px=" << (params.focal_px == 0 ? imgA.width : params.focal_px);
+    std::cout << "\n";
     Image result_img;
     StageTimes dummy_times;
 

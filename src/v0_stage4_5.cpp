@@ -43,7 +43,7 @@ Homography multiply(const Homography& a, const Homography& b) {
     Homography result;
     for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) {
         result.h[3*r+c] = 0.0;
-        for (int k = 0; k < 3; ++k) result.h[3*r+k] += a.h[3*r+k] * b.h[3*k+c];
+        for (int k = 0; k < 3; ++k) result.h[3*r+c] += a.h[3*r+k] * b.h[3*k+c];
     }
     return result;
 }

@@ -24,15 +24,11 @@ mkdir -p "$(dirname "$OUTPUT_CSV")"
 mkdir -p results/stitched
 
 echo "[Benchmark] Initializing benchmark run for V0 (Sequential CPU)..."
-echo "version,width,height,stage1_ms,stage2_ms,stage3_ms,stage4_ms,stage5_ms,stage6_ms,transfer_ms,total_ms" > "$OUTPUT_CSV"
+echo "site,run,version,width,height,stage1_ms,stage2_ms,stage3_ms,stage4_ms,stage5_ms,stage6_ms,transfer_ms,total_ms" > "$OUTPUT_CSV"
 
-# The current repository has valid benchmark inputs at 1280 and 1920 only.
-# Enable 3840 explicitly after adding native-resolution captures:
-# INCLUDE_LARGE=1 bash scripts/run_benchmark.sh ...
-RESOLUTIONS=(1280 1920)
-if [ "${INCLUDE_LARGE:-0}" = "1" ]; then
-    RESOLUTIONS+=(3840)
-fi
+# All three rubric resolutions are required by default.
+RESOLUTIONS=(1280 1920 3840)
+SITES=()
 
 # Tự động tìm kiếm các tập ảnh từ thư mục dữ liệu
 # Quy ước tên tệp: <địa_điểm>_left_<độ_rộng>.jpg hoặc .png
@@ -55,8 +51,8 @@ for f in "${LEFT_FILES[@]}"; do
 done
 
 if [ ${#SITES[@]} -eq 0 ]; then
-    # Danh sách địa điểm mặc định dự phòng nếu không tìm thấy mẫu tên khớp
-    SITES=("site1" "site2" "site3")
+    echo "[Error] No benchmark pairs found."
+    exit 1
 fi
 
 echo "[Benchmark] Found test sites: ${SITES[*]}"
@@ -81,16 +77,19 @@ for site in "${SITES[@]}"; do
 
             # Khởi chạy bộ ghép ảnh và thu thập kết quả đầu ra CSV
             # Bỏ tiền tố "CSV," ở đầu dòng để ghi nối tiếp trực tiếp vào file kết quả CSV
+            run_index=0
             $BIN "$left_img" "$right_img" "$out_img" --version 0 --runs 5 | while read -r line; do
                 if [[ "$line" =~ ^CSV, ]]; then
                     # Cắt bỏ tiền tố "CSV,"
-                    echo "${line#CSV,}" >> "$OUTPUT_CSV"
+                    run_index=$((run_index + 1))
+                    echo "$site,$run_index,${line#CSV,}" >> "$OUTPUT_CSV"
                 else
                     echo "$line"
                 fi
             done
         else
-            echo "[Skip] Missing image pair for ${site} at ${res}px (${left_img})"
+            echo "[Error] Missing image pair for ${site} at ${res}px (${left_img})"
+            exit 1
         fi
     done
 done

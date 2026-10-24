@@ -1,0 +1,134 @@
+[
+  {
+    "site": "36",
+    "width": 1280,
+    "height": 720,
+    "keypoints_a": 2000,
+    "keypoints_b": 2000,
+    "matches": 170,
+    "inliers": 118,
+    "inlier_pct": 69.41176470588235,
+    "output": "results\\stitched\\36_v0_1280.png"
+  },
+  {
+    "site": "36",
+    "width": 1920,
+    "height": 1080,
+    "keypoints_a": 2000,
+    "keypoints_b": 2000,
+    "matches": 158,
+    "inliers": 95,
+    "inlier_pct": 60.12658227848101,
+    "output": "results\\stitched\\36_v0_1920.png"
+  },
+  {
+    "site": "36",
+    "width": 3840,
+    "height": 2160,
+    "keypoints_a": 2000,
+    "keypoints_b": 2000,
+    "matches": 138,
+    "inliers": 91,
+    "inlier_pct": 65.94202898550725,
+    "output": "results\\stitched\\36_v0_3840.png"
+  },
+  {
+    "site": "77",
+    "width": 1280,
+    "height": 720,
+    "keypoints_a": 2000,
+    "keypoints_b": 2000,
+    "matches": 170,
+    "inliers": 124,
+    "inlier_pct": 72.94117647058823,
+    "output": "results\\stitched\\77_v0_1280.png"
+  },
+  {
+    "site": "77",
+    "width": 1920,
+    "height": 1080,
+    "keypoints_a": 2000,
+    "keypoints_b": 2000,
+    "matches": 154,
+    "inliers": 112,
+    "inlier_pct": 72.72727272727273,
+    "output": "results\\stitched\\77_v0_1920.png"
+  },
+  {
+    "site": "77",
+    "width": 3840,
+    "height": 2160,
+    "keypoints_a": 2000,
+    "keypoints_b": 2000,
+    "matches": 88,
+    "inliers": 51,
+    "inlier_pct": 57.95454545454545,
+    "output": "results\\stitched\\77_v0_3840.png"
+  },
+  {
+    "site": "challenge",
+    "width": 1280,
+    "height": 720,
+    "keypoints_a": 630,
+    "keypoints_b": 483,
+    "matches": 61,
+    "inliers": 48,
+    "inlier_pct": 78.68852459016394,
+    "output": "results\\stitched\\challenge_v0_1280.png"
+  },
+  {
+    "site": "challenge",
+    "width": 1920,
+    "height": 1080,
+    "keypoints_a": 656,
+    "keypoints_b": 652,
+    "matches": 49,
+    "inliers": 37,
+    "inlier_pct": 75.51020408163265,
+    "output": "results\\stitched\\challenge_v0_1920.png"
+  },
+  {
+    "site": "challenge",
+    "width": 3840,
+    "height": 2160,
+    "keypoints_a": 987,
+    "keypoints_b": 1011,
+    "matches": 23,
+    "inliers": 8,
+    "inlier_pct": 34.78260869565217,
+    "output": "results\\stitched\\challenge_v0_3840.png"
+  },
+  {
+    "site": "classroom",
+    "width": 1280,
+    "height": 720,
+    "keypoints_a": 518,
+    "keypoints_b": 840,
+    "matches": 94,
+    "inliers": 60,
+    "inlier_pct": 63.829787234042556,
+    "output": "results\\stitched\\classroom_v0_1280.png"
+  },
+  {
+    "site": "classroom",
+    "width": 1920,
+    "height": 1080,
+    "keypoints_a": 904,
+    "keypoints_b": 1209,
+    "matches": 114,
+    "inliers": 75,
+    "inlier_pct": 65.78947368421052,
+    "output": "results\\stitched\\classroom_v0_1920.png"
+  },
+  {
+    "site": "classroom",
+    "width": 3840,
+    "height": 2160,
+    "keypoints_a": 1999,
+    "keypoints_b": 2000,
+    "matches": 63,
+    "inliers": 31,
+    "inlier_pct": 49.20634920634921,
+    "output": "results\\stitched\\classroom_v0_3840.png"
+  }
+]

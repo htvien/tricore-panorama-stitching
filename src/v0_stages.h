@@ -77,6 +77,7 @@ bool estimate_homography_ransac(const std::vector<Keypoint>& kptsA,
  * @brief Giai đoạn 6: Cấp phát khung vẽ (canvas), biến đổi ngược kết hợp nội suy song tuyến và hòa trộn dải mềm.
  * Uốn ảnh B vào hệ tọa độ của ảnh A và làm mịn chuyển tiếp tại vùng chồng lấp.
  */
-void warp_and_blend(const Image& A, const Image& B, const Homography& H, Image& out, const Params& params);
+// Returns false and clears out on invalid H/canvas; never silently returns A.
+bool warp_and_blend(const Image& A, const Image& B, const Homography& H, Image& out, const Params& params);
 
 } // namespace tricore

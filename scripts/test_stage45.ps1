@@ -13,23 +13,9 @@ try {
     & .\stage45_test.exe
     if ($LASTEXITCODE -ne 0) { throw 'Stage 4-5 tests failed.' }
     if ($Integration) {
-        & g++ -std=c++17 -O2 -Iinclude -Isrc tests/stage45_pipeline_test.cpp src/v0_sequential.cpp src/v0_stage1_3.cpp src/v0_stage4_5.cpp src/v0_stage6.cpp src/eval_homography.cpp -o stage45_pipeline_test.exe
-        if ($LASTEXITCODE -ne 0) { throw 'Pipeline test compilation failed.' }
-        & .\stage45_pipeline_test.exe
-        if ($LASTEXITCODE -ne 0) { throw 'Pipeline regression test failed.' }
-        & g++ -std=c++17 -O2 -Iinclude -Isrc -x c++ src/main.cu src/stb_impl.cpp src/v0_sequential.cpp src/v0_stage1_3.cpp src/v0_stage4_5.cpp src/v0_stage6.cpp src/eval_homography.cpp -o stitch.exe
-        if ($LASTEXITCODE -ne 0) { throw 'V0 compilation failed.' }
-        New-Item -ItemType Directory -Force results/stitched | Out-Null
-        foreach ($site in @('outdoor', 'challenge')) {
-            foreach ($width in @(1280, 1920)) {
-                & .\stitch.exe "data/benchmark/${site}_left_${width}.jpg" "data/benchmark/${site}_right_${width}.jpg" "results/stitched/${site}_v0_${width}.png" --version 0 --runs 1
-                if ($LASTEXITCODE -ne 0) { throw "Pipeline failed: $site at $width pixels." }
-            }
-        }
-        foreach ($name in @('translation', 'projective')) {
-            & .\stitch.exe --eval-synthetic data/benchmark/outdoor_left_1280.jpg "tests/data/H_${name}.txt"
-            if ($LASTEXITCODE -ne 0) { throw "Synthetic estimation failed: $name." }
-        }
+        # Shared notebook workflow: fresh build, regression, synthetic and 5-run benchmark.
+        & python scripts/midterm_workflow.py
+        if ($LASTEXITCODE -ne 0) { throw 'Midterm integration workflow failed; inspect results/logs.' }
     }
 } finally {
     Pop-Location

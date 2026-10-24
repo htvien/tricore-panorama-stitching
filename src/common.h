@@ -199,6 +199,9 @@ struct Homography {
 // ============================================================================
 
 struct Params {
+    // Output surface in the reference camera A; matching/H stay in image pixels.
+    bool cylindrical = false;
+    double focal_px = 0.0; // 0 = image A width (uncalibrated trial value).
     // Giai đoạn 1: Chuyển ảnh xám & Làm mờ Gauss
     float blur_sigma = 1.0f;
     int   blur_radius = 2; // Bán kính kernel: kích thước cửa sổ = 2 * blur_radius + 1 (vd: 5)

@@ -41,3 +41,16 @@ outputs/colab/
 
 # Log chạy thử
 *.log
+
+# Local project context (not part of the team's deliverable)
+/BOOTSTRAP.md
+/TASKS.md
+/docs/features/README.md
+/docs/handoffs/latest.md
+
+# Rebuilt executables and generated synthetic diagnostics
+/results/build/
+/results/synthetic/
+/results/projections*/
+/data/benchmark/manual/
+/results/manual/
