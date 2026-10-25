@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Prepare two arbitrary photographs and run the complete V0 planar pipeline.
+"""Chuẩn bị 2 ảnh chụp bất kỳ và chạy toàn bộ pipeline V0 planar.
 
 python scripts/test_planar.py left.jpg right.jpg --name courtyard --width 1280
-Uses the same EXIF/crop/resize rules as prepare_benchmark.py; originals stay intact.
+Dùng cùng quy tắc EXIF/crop/resize như prepare_benchmark.py; ảnh gốc giữ nguyên vẹn.
 """
 import argparse
 import csv
@@ -33,7 +33,8 @@ def get_binary(rebuild=False):
     directory.mkdir(parents=True, exist_ok=True)
     lang = [] if Path(compiler).stem == 'nvcc' else ['-x', 'c++']
     command = [compiler, '-std=c++17', '-O2', '-Iinclude', '-Isrc', *lang,
-               *map(str, sources), '-o', str(binary)]
+               *[p.relative_to(ROOT).as_posix() for p in sources],
+               '-o', binary.relative_to(ROOT).as_posix()]
     print(f'[BUILD] Compiler: {compiler}', flush=True)
     subprocess.run(command, cwd=ROOT, check=True)
     return binary
@@ -42,11 +43,12 @@ def get_binary(rebuild=False):
 def run(args):
     sizes = SIZES if args.all_sizes else [next(s for s in SIZES if s[0] == args.width)]
     inputs = [args.left.resolve(), args.right.resolve()]
-    directory = ROOT/'data/benchmark/manual'/args.name
+    directory = ROOT/'data/extra'/args.name
     manifest = directory/'resize_manifest.csv'
-    timing = ROOT/'results/manual'/args.name/'timing_v0.csv'
+    result_dir = ROOT/'results/extra'/args.name
+    timing = result_dir/'timing_v0.csv'
     records, outputs, logs = [], [], []
-    # Preflight BOTH images and ALL destinations before building or writing.
+    # Kiểm tra tính hợp lệ của CẢ HAI ảnh và MỌI đích đến trước khi biên dịch hoặc ghi file.
     for side, source in zip(['left', 'right'], inputs):
         fmt, width, height, box = inspect_image(source)
         for w, h in sizes:
@@ -59,18 +61,20 @@ def run(args):
                                 width=w, height=h, upscaled=False))
         print(f'[INPUT] {side}: {source}; {fmt}, oriented {width}x{height}', flush=True)
     for w, _ in sizes:
-        outputs.append(ROOT/f'results/stitched/{args.name}_v0_{w}.png')
-        logs.append(ROOT/f'results/logs/manual/{args.name}_{w}.log')
+        outputs.append(result_dir/f'stitched/{args.name}_v0_{w}.png')
+        logs.append(result_dir/f'logs/{args.name}_{w}.log')
     destinations = [Path(r['output']) for r in records] + outputs + logs + [manifest, timing]
     if any(p.resolve() in inputs for p in destinations):
         raise ValueError('An output path equals an original input; choose another --name.')
     for p in destinations:
         if p.exists() and not args.overwrite:
             raise ValueError(f'Output exists: {p}; choose another --name or use --overwrite.')
-    # Never replace an official dataset panorama even when overwrite is requested.
+    # Tuyệt đối không ghi đè panorama của bộ benchmark chính thức dù có cờ overwrite.
     if any((ROOT/f'data/benchmark/{args.name}_left_{w}.jpg').exists() for w, _ in SIZES):
         raise ValueError('This --name belongs to the official dataset; choose a distinct test name.')
-    binary = get_binary(args.rebuild)
+    binary = args.binary.resolve() if args.binary else get_binary(args.rebuild)
+    if not binary.is_file():
+        raise FileNotFoundError(f'Binary does not exist: {binary}')
     for p in destinations:
         p.parent.mkdir(parents=True, exist_ok=True)
     for side, source in zip(['left', 'right'], inputs):
@@ -87,15 +91,24 @@ def run(args):
                     check.verify()
     with manifest.open('w', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS)
-        writer.writeheader(); writer.writerows(records)
-    # Remove stale run artifacts only when --overwrite has explicitly been given.
+        writer.writeheader()
+        for record in records:
+            row = record.copy()
+            for field in ('source', 'output'):
+                try:
+                    row[field] = Path(row[field]).relative_to(ROOT).as_posix()
+                except ValueError:
+                    pass
+            writer.writerow(row)
+    # Chỉ xóa các file artifact cũ khi cờ --overwrite được chỉ định tường minh.
     if args.overwrite:
         for p in [*outputs, *logs, timing]:
             p.unlink(missing_ok=True)
     rows = []
     for (w, _), output, log in zip(sizes, outputs, logs):
         pair = [directory/f'{args.name}_{side}_{w}.jpg' for side in ['left', 'right']]
-        command = [str(binary), *map(str, pair), str(output), '--version', '0',
+        command = [str(binary), *[p.relative_to(ROOT).as_posix() for p in pair],
+                   output.relative_to(ROOT).as_posix(), '--version', '0',
                    '--runs', str(args.runs), '--projection', 'planar']
         print(f'[STITCH] planar {w}: 1 warm-up + {args.runs} measured runs', flush=True)
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
@@ -126,8 +139,11 @@ def main():
     size.add_argument('--all-sizes', action='store_true', help='Run all three notebook resolutions')
     parser.add_argument('--runs', type=int, default=5, help='Measured runs after one warm-up (default 5)')
     parser.add_argument('--rebuild', action='store_true', help='Force recompilation')
+    parser.add_argument('--binary', type=Path, help='Reuse a binary built and verified by the notebook')
     parser.add_argument('--overwrite', action='store_true', help='Replace outputs for this test name')
     args = parser.parse_args()
+    if args.binary and args.rebuild:
+        parser.error('--binary and --rebuild cannot be used together')
     if not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', args.name) or args.runs < 1:
         parser.error('--name must use lowercase a-z, 0-9, _ or -; --runs must be positive')
     try:

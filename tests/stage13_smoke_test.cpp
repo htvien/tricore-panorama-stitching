@@ -1,6 +1,6 @@
-// File: stage13_smoke_test.cpp
-// Author: Cao Quoc Tuan - Group 17 TriCore
-// Purpose: Small CPU smoke test for Cao Quoc Tuan's stages 1-3.
+// Tệp: stage13_smoke_test.cpp
+// Tác giả: Cao Quốc Tuấn - Nhóm 17 TriCore
+// Mục đích: Kiểm thử nhanh (smoke test) trên CPU cho Stage 1-3.
 
 #include "v0_stages.h"
 
@@ -12,7 +12,7 @@ using namespace tricore;
 int main() {
     Image rgb(64, 64, 3);
 
-    // Synthetic checkerboard with known RGB values.
+    // Bàn cờ nhân tạo với các giá trị màu RGB biết trước.
     for (int y = 0; y < rgb.height; ++y) {
         for (int x = 0; x < rgb.width; ++x) {
             const bool square = ((x / 8 + y / 8) % 2) == 0;
@@ -26,7 +26,7 @@ int main() {
     to_gray(rgb, gray);
     assert(gray.channels == 1);
     assert(gray.width == 64 && gray.height == 64);
-    assert(gray.at(0, 0) == 135); // round(0.299*255 + 0.587*100)
+    assert(gray.at(0, 0) == 135); // làm tròn(0.299*255 + 0.587*100)
 
     Image blur;
     gaussian_blur(gray, blur, 1.0f, 2);

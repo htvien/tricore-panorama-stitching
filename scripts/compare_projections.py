@@ -1,7 +1,7 @@
-"""Render planar/cylindrical with the same inputs/H; preserve official V0 artifacts.
+"""So sánh phép chiếu phẳng (planar) và hình trụ (cylindrical) với cùng ảnh đầu vào và ma trận H.
 
 python scripts/compare_projections.py --build
-python scripts/compare_projections.py --sites 36 77 --focal-ratio 0.7
+python scripts/compare_projections.py --sites study sky --focal-ratio 0.7
 """
 from pathlib import Path
 import argparse
@@ -10,6 +10,12 @@ import json
 import os
 import re
 import shutil
+import sys
+
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+if hasattr(sys.stderr, 'reconfigure'):
+    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 
 from PIL import Image, ImageDraw
 from midterm_workflow import ROOT, CORE, command
@@ -38,7 +44,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', action='store_true')
     parser.add_argument('--binary', type=Path)
-    parser.add_argument('--sites', nargs='+', default=['36', '77', 'classroom', 'challenge'])
+    parser.add_argument('--sites', nargs='+', default=['study', 'sky', 'classroom', 'challenge'])
     parser.add_argument('--width', type=int, default=1280)
     parser.add_argument('--focal-ratio', type=float, default=1.0,
                         help='Focal length / input width; uncalibrated trial, default 1')
@@ -77,7 +83,7 @@ def main():
                              output=output.name))
         if geometries[0] != geometries[1]:
             raise RuntimeError(f'{site}: geometry changed between projections')
-        # Same scale on both sides: preserve aspect ratio, no independent stretching.
+        # Giữ cùng tỉ lệ ở cả 2 bên: giữ nguyên tỉ lệ khung hình, không kéo giãn độc lập.
         scale = min(700/max(i.width for i in images), 400/max(i.height for i in images), 1)
         height = round(max(i.height for i in images)*scale)+55
         panel = Image.new('RGB', (1460, height), '#202630')
@@ -96,14 +102,17 @@ def main():
     for panel in panels:
         gallery.paste(panel, (0, offset)); offset += panel.height
     gallery.save(directory/'comparison.png')
-    report = dict(method='Same image-space H; output rays projected to cylinder about camera A',
-                  focal_assumption='uncalibrated trial; square pixels, centre of A, front hemisphere',
-                  runs='1 warm-up + 1 measured run; visual experiment, not official benchmark',
+    report = dict(method='Cùng ma trận H trong không gian ảnh; các tia đầu ra được chiếu lên hình trụ quanh camera A',
+                  focal_assumption='thử nghiệm chưa hiệu chuẩn; pixel vuông, tâm ảnh A, bán cầu trước',
+                  runs='1 warm-up + 1 lượt đo; thí nghiệm trực quan, không phải benchmark chính thức',
                   source_sha256={str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                                  for p in sorted((ROOT/'src').glob('*')) if p.is_file()},
                   rows=rows)
-    (directory/'comparison.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
-    print(f'Gallery: {directory / "comparison.png"}')
+    try:
+        rel = (directory / "comparison.png").relative_to(ROOT)
+        print('Gallery:', rel.as_posix())
+    except Exception:
+        print('Gallery:', (directory / "comparison.png").name)
 
 
 if __name__ == '__main__':

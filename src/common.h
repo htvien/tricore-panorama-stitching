@@ -1,5 +1,6 @@
 // File: common.h
-// Tác giả: Nhóm 17 - TriCore
+// Tác giả: Nhóm 17 - TriCore (Huỳnh Trọng Viên, Cao Quốc Tuấn, Nguyễn Kim Quốc)
+// Tham khảo bên ngoài: Không (Cấu trúc dữ liệu tự định nghĩa theo đặc tả môn học)
 // Mục đích: Cấu trúc dữ liệu lõi, tham số đường ống xử lý và số đo thời gian thực thi
 
 #pragma once
@@ -11,12 +12,14 @@
 #include <algorithm>
 #include <stdexcept>
 #include <string>
+#include <limits>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 
 namespace tricore {
 
-// ============================================================================
 // 1. Cấu trúc biểu diễn hình ảnh
-// ============================================================================
 
 /**
  * @brief Bộ đệm ảnh 8-bit liên tục lưu theo hàng (row-major).
@@ -57,9 +60,7 @@ struct Image {
     }
 };
 
-// ============================================================================
 // 2. Điểm đặc trưng (Keypoint) & Vector mô tả (Descriptor)
-// ============================================================================
 
 /**
  * @brief Điểm đặc trưng với tọa độ 2D mức dưới pixel, độ phản hồi góc và góc hướng.
@@ -114,9 +115,7 @@ inline int hamming_distance(const Descriptor& a, const Descriptor& b) {
     return dist;
 }
 
-// ============================================================================
 // 3. Cặp điểm tương đồng (Feature Match)
-// ============================================================================
 
 /**
  * @brief Lưu chỉ số điểm đặc trưng tương ứng giữa ảnh A và ảnh B.
@@ -130,9 +129,7 @@ struct Match {
     Match(int a, int b, float dist) : idxA(a), idxB(b), distance(dist) {}
 };
 
-// ============================================================================
 // 4. Ma trận biến đổi xạ ảnh 3x3 (Homography)
-// ============================================================================
 
 /**
  * @brief Ma trận homography 3x3 lưu theo hàng (row-major).
@@ -156,12 +153,28 @@ struct Homography {
      * @brief Biến đổi tọa độ điểm (x, y) thành (xp, yp) thông qua ma trận homography H.
      */
     void apply(double x, double y, double& xp, double& yp) const {
-        double z = h[6] * x + h[7] * y + h[8];
-        if (std::abs(z) < 1e-12) {
-            z = (z >= 0.0 ? 1e-12 : -1e-12);
+        if (!project_checked(x, y, xp, yp))
+            xp = yp = std::numeric_limits<double>::quiet_NaN();
+    }
+
+    // Loại bỏ các phép chiếu không xác định thay vì tự tạo mẫu số bị kẹp.
+    bool project_checked(double x, double y, double& xp, double& yp) const {
+        if (!std::isfinite(x) || !std::isfinite(y)) return false;
+        double scale = 0.0;
+        for (double v : h) {
+            if (!std::isfinite(v)) return false;
+            scale = std::max(scale, std::abs(v));
         }
-        xp = (h[0] * x + h[1] * y + h[2]) / z;
-        yp = (h[3] * x + h[4] * y + h[5]) / z;
+        if (scale == 0.0) return false;
+        const double a = h[6]/scale*x, b = h[7]/scale*y, c = h[8]/scale;
+        const double z = a+b+c;
+        const double bound = std::abs(a)+std::abs(b)+std::abs(c);
+        if (!std::isfinite(z) || bound == 0.0 || std::abs(z) <= 1e-12*bound) return false;
+        const double px = (h[0]/scale*x + h[1]/scale*y + h[2]/scale)/z;
+        const double py = (h[3]/scale*x + h[4]/scale*y + h[5]/scale)/z;
+        if (!std::isfinite(px) || !std::isfinite(py)) return false;
+        xp = px; yp = py;
+        return true;
     }
 
     /**
@@ -169,39 +182,40 @@ struct Homography {
      * @return true nếu ma trận không suy biến và tính toán thành công.
      */
     bool inverse(Homography& inv) const {
-        double det = h[0] * (h[4] * h[8] - h[5] * h[7]) -
-                     h[1] * (h[3] * h[8] - h[5] * h[6]) +
-                     h[2] * (h[3] * h[7] - h[4] * h[6]);
-
-        if (std::abs(det) < 1e-12) {
-            return false;
+        double scale = 0.0;
+        for (double v : h) {
+            if (!std::isfinite(v)) return false;
+            scale = std::max(scale, std::abs(v));
         }
-
-        double invdet = 1.0 / det;
-        inv.h[0] =  (h[4] * h[8] - h[5] * h[7]) * invdet;
-        inv.h[1] = -(h[1] * h[8] - h[2] * h[7]) * invdet;
-        inv.h[2] =  (h[1] * h[5] - h[2] * h[4]) * invdet;
-
-        inv.h[3] = -(h[3] * h[8] - h[5] * h[6]) * invdet;
-        inv.h[4] =  (h[0] * h[8] - h[2] * h[6]) * invdet;
-        inv.h[5] = -(h[0] * h[5] - h[2] * h[3]) * invdet;
-
-        inv.h[6] =  (h[3] * h[7] - h[4] * h[6]) * invdet;
-        inv.h[7] = -(h[0] * h[7] - h[1] * h[6]) * invdet;
-        inv.h[8] =  (h[0] * h[4] - h[1] * h[3]) * invdet;
-
+        if (scale == 0.0) return false;
+        long double a[9], co[9];
+        for (int i=0;i<9;++i) a[i]=static_cast<long double>(h[i])/scale;
+        co[0]=a[4]*a[8]-a[5]*a[7]; co[1]=a[2]*a[7]-a[1]*a[8];
+        co[2]=a[1]*a[5]-a[2]*a[4]; co[3]=a[5]*a[6]-a[3]*a[8];
+        co[4]=a[0]*a[8]-a[2]*a[6]; co[5]=a[2]*a[3]-a[0]*a[5];
+        co[6]=a[3]*a[7]-a[4]*a[6]; co[7]=a[1]*a[6]-a[0]*a[7];
+        co[8]=a[0]*a[4]-a[1]*a[3];
+        const long double det=a[0]*co[0]+a[1]*co[3]+a[2]*co[6];
+        const long double bound=std::abs(a[0]*a[4]*a[8])+std::abs(a[0]*a[5]*a[7])
+            +std::abs(a[1]*a[3]*a[8])+std::abs(a[1]*a[5]*a[6])
+            +std::abs(a[2]*a[3]*a[7])+std::abs(a[2]*a[4]*a[6]);
+        if (!std::isfinite(det) || bound==0 || std::abs(det)<=1e-12L*bound) return false;
+        Homography candidate;
+        for (int i=0;i<9;++i) {
+            candidate.h[i]=static_cast<double>((co[i]/det)/scale);
+            if (!std::isfinite(candidate.h[i])) return false;
+        }
+        inv=candidate; // Hỗ trợ trường hợp đầu vào và đầu ra trùng nhau (in-place)
         return true;
     }
 };
 
-// ============================================================================
 // 5. Tham số thuật toán toàn cục (Tránh dùng số cố định trực tiếp trong mã xử lý)
-// ============================================================================
 
 struct Params {
-    // Output surface in the reference camera A; matching/H stay in image pixels.
+    // Mặt chiếu đầu ra theo camera tham chiếu A; matching/H giữ theo pixel ảnh.
     bool cylindrical = false;
-    double focal_px = 0.0; // 0 = image A width (uncalibrated trial value).
+    double focal_px = 0.0; // 0 = bề rộng ảnh A (giá trị thử nghiệm chưa hiệu chuẩn).
     // Giai đoạn 1: Chuyển ảnh xám & Làm mờ Gauss
     float blur_sigma = 1.0f;
     int   blur_radius = 2; // Bán kính kernel: kích thước cửa sổ = 2 * blur_radius + 1 (vd: 5)
@@ -229,9 +243,7 @@ struct Params {
     int   blend_mode = 0; // 0 = hòa trộn tuyến tính (feathering), 1 = lấy trung bình cộng
 };
 
-// ============================================================================
 // 6. Thống kê thời gian từng giai đoạn (tính bằng mili-giây)
-// ============================================================================
 
 struct StageTimes {
     double stage1_gray_blur_ms  = 0.0;

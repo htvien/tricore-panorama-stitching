@@ -1,5 +1,5 @@
-// Author: Nguyen Kim Quoc - TriCore. AI-assisted regression tests.
-// Ground truth is constructed independently, not obtained from the solver.
+// Tác giả: Nguyễn Kim Quốc - TriCore. Kiểm thử hồi quy hỗ trợ bởi AI.
+// Ground truth được xây dựng độc lập, không lấy từ bộ giải.
 #include "v0_stages.h"
 #include <cassert>
 #include <iostream>
@@ -22,11 +22,11 @@ static void matching_tests() {
     match_descriptors({}, {zero, ones}, m, p); assert(m.empty());
     match_descriptors({zero}, {zero}, m, p); assert(m.empty());
     match_descriptors({zero}, {zero, zero}, m, p); assert(m.empty());
-    // Boundary: 3/4 == 0.75 must be rejected (strict Lowe inequality).
+    // Giá trị biên: 3/4 == 0.75 phải bị loại (bất đẳng thức nghiêm ngặt của Lowe).
     match_descriptors({zero}, {bits(7), bits(15)}, m, p); assert(m.empty());
     match_descriptors({zero}, {bits(3), bits(15)}, m, p);
     assert(m.size() == 1 && m[0].distance == 2);
-    // Both A entries prefer B[0], but B[0] prefers A[0].
+    // Cả hai điểm ở A đều ưu tiên B[0], nhưng B[0] ưu tiên A[0].
     match_descriptors({zero, bits(1)}, {zero, ones}, m, p);
     assert(m.size() == 1 && m[0].idxA == 0);
     p.match_cross_check = false;
@@ -52,12 +52,12 @@ static void dlt_tests() {
     Keypoint b[4] = {{0,0},{1000,0},{1000,700},{0,700}}, a[4];
     for (int i = 0; i < 4; ++i) a[i] = project(gt, b[i]);
     assert(dlt_4pt(a, b, h));
-    // Test held-out points, not just the four used for fitting.
+    // Kiểm tra trên các điểm kiểm chứng độc lập, không chỉ 4 điểm dùng để khớp.
     for (int y = 0; y <= 700; y += 70) for (int x = 0; x <= 1000; x += 100) {
         Keypoint p(static_cast<float>(x), static_cast<float>(y));
         assert(reproject_error(h, project(gt, p), p) < 0.001);
     }
-    // Large coordinates test normalization; input Keypoint storage is float.
+    // Tọa độ lớn kiểm tra việc chuẩn hóa; Keypoint đầu vào lưu kiểu float.
     Homography translation; translation.h[2] = 80; translation.h[5] = -40;
     Keypoint large[4] = {{100000,200000},{101000,200000},{101000,201000},{100000,201000}};
     for (int i = 0; i < 4; ++i) a[i] = project(translation, large[i]);
@@ -69,7 +69,7 @@ static void dlt_tests() {
     assert(!dlt_4pt(duplicate, duplicate, h));
     a[0].x = std::numeric_limits<float>::infinity();
     assert(!dlt_4pt(a, b, h));
-    // Homographies with h[8] == 0 are representable; do not fix that coefficient to 1.
+    // Ma trận homography có h[8] == 0 vẫn biểu diễn được; không gán cố định hệ số đó bằng 1.
     Homography zero_h22;
     const double zero_values[9] = {1,0,1, 0,1,2, 0.001,0.002,0};
     std::copy(zero_values, zero_values + 9, zero_h22.h);
@@ -89,7 +89,7 @@ static void ransac_tests() {
     const Homography gt = truth();
     std::vector<Keypoint> a, b;
     std::vector<Match> matches;
-    // 60 noisy inliers plus 40 unrelated correspondences.
+    // 60 inlier có nhiễu cộng 40 điểm không liên quan (outlier).
     for (int i = 0; i < 100; ++i) {
         b.emplace_back(coord(rng), coord(rng));
         Keypoint q = project(gt, b.back());

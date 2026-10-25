@@ -13,13 +13,14 @@ namespace tricore {
 using Clock = std::chrono::high_resolution_clock;
 
 bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, StageTimes& times) {
+    out = Image{};
+    times = StageTimes{};
     if (A.empty() || B.empty()) {
         std::cerr << "[Error] Input image A or B is empty.\n";
         return false;
     }
 
     // Đặt lại cấu trúc lưu thông số thời gian
-    times = StageTimes{};
     times.transfer_ms = 0.0; // V0 chạy hoàn toàn trên CPU: chi phí truyền dữ liệu bằng 0
     const auto total_start = Clock::now();
 
@@ -32,9 +33,7 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
     Homography H;
     std::vector<int> inliers;
 
-    // ========================================================================
     // Giai đoạn 1: Chuyển ảnh xám + Làm mờ Gauss khả tách
-    // ========================================================================
     auto t1_start = Clock::now();
     to_gray(A, grayA);
     gaussian_blur(grayA, blurA, params.blur_sigma, params.blur_radius);
@@ -44,35 +43,27 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
     auto t1_end = Clock::now();
     times.stage1_gray_blur_ms = std::chrono::duration<double, std::milli>(t1_end - t1_start).count();
 
-    // ========================================================================
     // Giai đoạn 2: Phát hiện điểm đặc trưng (Harris / FAST + NMS + Top-K)
-    // ========================================================================
     auto t2_start = Clock::now();
     detect_keypoints(blurA, kptsA, params);
     detect_keypoints(blurB, kptsB, params);
     auto t2_end = Clock::now();
     times.stage2_keypoint_ms = std::chrono::duration<double, std::milli>(t2_end - t2_start).count();
 
-    // ========================================================================
     // Giai đoạn 3: Tính toán vector mô tả đặc trưng (BRIEF / ORB 256-bit)
-    // ========================================================================
     auto t3_start = Clock::now();
     compute_descriptors(blurA, kptsA, descA, params);
     compute_descriptors(blurB, kptsB, descB, params);
     auto t3_end = Clock::now();
     times.stage3_descriptor_ms = std::chrono::duration<double, std::milli>(t3_end - t3_start).count();
 
-    // ========================================================================
     // Giai đoạn 4: So khớp điểm đặc trưng (Khoảng cách Hamming + Kiểm định tỉ số Lowe)
-    // ========================================================================
     auto t4_start = Clock::now();
     match_descriptors(descA, descB, matches, params);
     auto t4_end = Clock::now();
     times.stage4_matching_ms = std::chrono::duration<double, std::milli>(t4_end - t4_start).count();
 
-    // ========================================================================
     // Giai đoạn 5: Ước lượng ma trận Homography (RANSAC kết hợp 4-Point DLT)
-    // ========================================================================
     auto t5_start = Clock::now();
     bool ransac_ok = estimate_homography_ransac(kptsA, kptsB, matches, H, inliers, params);
     auto t5_end = Clock::now();
@@ -85,16 +76,14 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
         return false;
     }
 
-    // ========================================================================
     // Giai đoạn 6: Biến đổi ngược khung vẽ & Hòa trộn dải mềm (Feathering Blend)
-    // ========================================================================
     auto t6_start = Clock::now();
     if (!warp_and_blend(A, B, H, out, params)) return false;
     auto t6_end = Clock::now();
     times.stage6_warp_blend_ms = std::chrono::duration<double, std::milli>(t6_end - t6_start).count();
 
-    // End-to-end computation includes control/allocation between stages, but
-    // excludes disk I/O and diagnostic printing. Stage sum remains derivable.
+    // Thời gian end-to-end bao gồm điều phối/cấp phát giữa các giai đoạn, nhưng
+    // không tính thời gian đọc/ghi đĩa I/O và in chẩn đoán. Tổng các stage vẫn truy xuất được.
     times.total_ms = std::chrono::duration<double, std::milli>(Clock::now()-total_start).count();
     std::cout << "[Geometry] keypoints=" << kptsA.size() << "/" << kptsB.size()
               << " matches=" << matches.size() << " inliers=" << inliers.size() << "\n";

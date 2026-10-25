@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
-"""Prepare paired 16:9 benchmark JPEGs from raw photographs.
+"""Chuẩn hóa các ảnh JPEG benchmark theo cặp tỉ lệ 16:9 từ ảnh chụp gốc.
 
-Install: python -m pip install Pillow pillow-heif
-Run:     python scripts/prepare_benchmark.py
-
-HEIC data is detected by Pillow's HEIF plugin even if its suffix is .jpg.
-The default refuses upscaling and overwriting existing benchmark files.
+Cài đặt: python -m pip install Pillow pillow-heif
+Chạy:    python scripts/prepare_benchmark.py
 """
 
 import argparse
@@ -25,6 +22,7 @@ else:
 
 
 SIZES = ((1280, 720), (1920, 1080), (3840, 2160))
+EXCLUDED_RAW = ("para.jpg", "para.heic")
 NAME = re.compile(r"(?P<site>.+)_(?P<side>left|right)(?:_original)?$", re.IGNORECASE)
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".tif", ".tiff", ".webp"}
 FIELDS = ("source", "source_format", "site", "side", "oriented_width", "oriented_height",
@@ -33,7 +31,7 @@ FIELDS = ("source", "source_format", "site", "side", "oriented_width", "oriented
 
 
 def center_crop_box(width, height):
-    """Largest centered crop with exact integer 16:9 dimensions."""
+    """Vùng cắt trung tâm lớn nhất có tỉ lệ 16:9 số nguyên chính xác."""
     unit = min(width // 16, height // 9)
     if unit < 1:
         raise ValueError("Image is too small for a 16:9 crop")
@@ -42,13 +40,13 @@ def center_crop_box(width, height):
     return left, top, left + crop_width, top + crop_height
 
 
-def discover(input_dir, exclude=("para.jpg",)):
+def discover(input_dir, exclude=EXCLUDED_RAW):
     pairs = {}
     for path in sorted(input_dir.iterdir()):
         if not path.is_file() or path.suffix.lower() not in EXTENSIONS:
             continue
         if path.name in exclude:
-            print(f"[SKIP] {path.name}: excluded standalone synthetic source")
+            print(f"[SKIP] {path.name}: excluded synthetic/supplementary source")
             continue
         match = NAME.fullmatch(path.stem)
         if match is None:
@@ -71,7 +69,7 @@ def inspect_image(path):
         with Image.open(path) as original:
             source_format = original.format
             oriented = ImageOps.exif_transpose(original)
-            oriented.load()  # Decode during preflight, before creating any output.
+            oriented.load()  # Giải mã ảnh trong quá trình kiểm tra trước (preflight), trước khi tạo bất kỳ file đầu ra nào.
             width, height = oriented.size
             return source_format, width, height, center_crop_box(width, height)
     except UnidentifiedImageError as exc:
@@ -87,9 +85,9 @@ def prepare(args):
         raise ValueError("Input and output directories must be separate, not nested")
     records = []
     manifest = output_dir / "resize_manifest.csv"
-    # Preflight the full dataset: missing decoder, undersized source or name
-    # collision must fail before replacing/generating benchmark files.
-    for site, side, path in discover(input_dir, getattr(args, "exclude", ["para.jpg"])):
+    # Kiểm tra toàn bộ tập dữ liệu trước: thiếu bộ giải mã, ảnh nguồn không đủ độ phân giải
+    # hoặc trùng tên file phải báo lỗi ngay trước khi ghi đè hoặc sinh file benchmark.
+    for site, side, path in discover(input_dir, getattr(args, "exclude", EXCLUDED_RAW)):
         fmt, width, height, box = inspect_image(path)
         crop_width, crop_height = box[2] - box[0], box[3] - box[1]
         for target_width, target_height in SIZES:
@@ -113,7 +111,7 @@ def prepare(args):
         print(f"[DRY RUN] {len(records)} JPEGs from {len(records) // 6} pairs; no files written")
         return
     output_dir.mkdir(parents=True, exist_ok=True)
-    # Resize every size directly from the same cropped original (no cascaded resize).
+    # Resize trực tiếp mọi độ phân giải từ cùng ảnh crop gốc (không resize phân tầng).
     for start in range(0, len(records), len(SIZES)):
         group = records[start:start + len(SIZES)]
         first = group[0]
@@ -123,7 +121,7 @@ def prepare(args):
             for record in group:
                 destination = Path(record["output"])
                 resized = crop.resize((record["width"], record["height"]), Image.Resampling.LANCZOS)
-                # Do not copy EXIF orientation: pixels have already been transposed.
+                # Không sao chép hướng EXIF: các pixel đã được chuyển vị trực tiếp.
                 resized.save(destination, format="JPEG", quality=args.quality, subsampling=0)
                 with Image.open(destination) as check:
                     if check.format != "JPEG" or check.size != (record["width"], record["height"]):
@@ -134,7 +132,16 @@ def prepare(args):
     with manifest.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=FIELDS)
         writer.writeheader()
-        writer.writerows(records)
+        root = Path(__file__).resolve().parents[1]
+        for record in records:
+            row = record.copy()
+            for field in ("source", "output"):
+                path = Path(row[field])
+                try:
+                    row[field] = path.relative_to(root).as_posix()
+                except ValueError:
+                    row[field] = path.as_posix()
+            writer.writerow(row)
     print(f"[DONE] {len(records)} JPEGs; manifest: {manifest}")
 
 
@@ -143,8 +150,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=root / "data/raw")
     parser.add_argument("--output", type=Path, default=root / "data/benchmark")
-    parser.add_argument("--exclude", action="append", default=["para.jpg"],
-                        help="Raw filenames to skip; para.jpg is reserved for synthetic evaluation")
+    parser.add_argument("--exclude", action="append", default=list(EXCLUDED_RAW),
+                        help="Skip standalone synthetic sources (para by default)")
     parser.add_argument("--quality", type=int, default=95)
     parser.add_argument("--overwrite", action="store_true", help="Replace matching output names and manifest only")
     parser.add_argument("--allow-upscale", action="store_true", help="Allow enlargement and label it in the manifest")
@@ -161,4 +168,9 @@ def main():
 
 
 if __name__ == "__main__":
+    # Terminal trên Windows có thể lỗi encode khi in đường dẫn Unicode chứa dấu tiếng Việt,
+    # ngay cả sau khi toàn bộ ảnh đầu ra đã được ghi thành công.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

@@ -1,5 +1,6 @@
 // File: versions.h
-// Tác giả: Nhóm 17 - TriCore
+// Tác giả: Nhóm 17 - TriCore (Huỳnh Trọng Viên, Cao Quốc Tuấn, Nguyễn Kim Quốc)
+// Tham khảo bên ngoài: Không
 // Mục đích: Khai báo điểm khởi chạy đường ống xử lý cho các phiên bản tuần tự và song song
 
 #pragma once

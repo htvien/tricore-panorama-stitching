@@ -1,5 +1,6 @@
 // File: cuda_utils.cuh
-// Tác giả: Nhóm 17 - TriCore
+// Tác giả: Nhóm 17 - TriCore (Huỳnh Trọng Viên, Cao Quốc Tuấn, Nguyễn Kim Quốc)
+// Tham khảo bên ngoài: CUDA Toolkit Documentation (NVIDIA)
 // Mục đích: Macro kiểm tra lỗi CUDA, truy vấn thông số thiết bị GPU và bộ đếm thời gian CudaTimer
 
 #pragma once
@@ -15,9 +16,7 @@
 #define TRICORE_CUDA_AVAILABLE 0
 #endif
 
-// ============================================================================
 // 1. Macro kiểm tra lỗi CUDA
-// ============================================================================
 
 #if TRICORE_CUDA_AVAILABLE
 #define CUDA_CHECK(call)                                                      \
@@ -40,9 +39,7 @@
 
 namespace tricore {
 
-// ============================================================================
 // 2. Bộ đếm thời gian bằng sự kiện CUDA (CUDA Event Timer)
-// ============================================================================
 
 struct CudaTimer {
 #if TRICORE_CUDA_AVAILABLE
@@ -83,9 +80,7 @@ struct CudaTimer {
 #endif
 };
 
-// ============================================================================
 // 3. Truy vấn thông tin cấu hình GPU
-// ============================================================================
 
 inline void print_gpu_info() {
 #if TRICORE_CUDA_AVAILABLE

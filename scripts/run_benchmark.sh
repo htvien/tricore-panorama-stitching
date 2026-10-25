@@ -26,7 +26,7 @@ mkdir -p results/stitched
 echo "[Benchmark] Initializing benchmark run for V0 (Sequential CPU)..."
 echo "site,run,version,width,height,stage1_ms,stage2_ms,stage3_ms,stage4_ms,stage5_ms,stage6_ms,transfer_ms,total_ms" > "$OUTPUT_CSV"
 
-# All three rubric resolutions are required by default.
+# Mặc định bắt buộc chạy đủ cả 3 độ phân giải theo barem điểm.
 RESOLUTIONS=(1280 1920 3840)
 SITES=()
 

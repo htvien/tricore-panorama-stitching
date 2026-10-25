@@ -1,0 +1,16 @@
+# Thư viện Python cho dự án Ghép ảnh Panorama (TriCore Group 17)
+# Xử lý ảnh và giải mã ảnh gốc HEIC/JPEG
+Pillow
+pillow-heif
+
+# Xử lý số liệu và phân tích benchmark
+pandas
+numpy
+
+# Trực quan hóa dữ liệu và biểu đồ
+matplotlib
+
+# Môi trường thực thi và kiểm thử Notebook
+nbformat
+nbclient
+ipykernel

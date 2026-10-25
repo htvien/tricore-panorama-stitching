@@ -1,5 +1,6 @@
 // File: eval_homography.cpp
-// Tác giả: Nhóm 17 - TriCore
+// Tác giả: Nhóm 17 - TriCore (Huỳnh Trọng Viên, Cao Quốc Tuấn, Nguyễn Kim Quốc)
+// Tham khảo bên ngoài: Không
 // Mục đích: Cài đặt tính toán sai số homography và đọc/ghi tập tin phục vụ kiểm thử dữ liệu tổng hợp
 
 #include "eval_homography.h"
@@ -24,8 +25,8 @@ bool make_synthetic_pair(const Image& source, const Homography& warp,
     A.allocate(width, source.height, 3); B.allocate(width, source.height, 3);
     for (int y = 0; y < A.height; ++y) for (int x = 0; x < A.width; ++x)
         for (int c = 0; c < 3; ++c) A.at(x,y,c) = source.at(x,y,c);
-    // T_crop maps the unwarped right crop onto the left crop.
-    // H_gt = T_crop * inverse(warp), including the crop offset.
+    // T_crop ánh xạ phần cắt bên phải chưa warp lên phần cắt bên trái.
+    // H_gt = T_crop * inverse(warp), bao gồm cả offset cắt ảnh.
     H_gt = inverse;
     for (int c = 0; c < 3; ++c) H_gt.h[c] = inverse.h[c] + offset * inverse.h[6+c];
     for (int y = 0; y < B.height; ++y) for (int x = 0; x < B.width; ++x) {
@@ -61,6 +62,25 @@ HomographyEvalResult evaluate_homography(const Homography& H_est, const Homograp
         {0.0, static_cast<double>(height - 1)}
     };
 
+    // Đường chân trời đi qua hình chữ nhật làm sai số hình học không xác định,
+    // ngay cả khi không có điểm lưới lấy mẫu nào nằm đúng trên đường chân trời.
+    auto valid_domain = [&](const Homography& h) {
+        Homography inverse;
+        if (!h.inverse(inverse)) return false;
+        double scale=0.0;
+        for (double v:h.h) scale=std::max(scale,std::abs(v));
+        bool first=true, negative=false;
+        for (const auto& point:corners) {
+            double x,y;
+            if (!h.project_checked(point[0],point[1],x,y)) return false;
+            const double z=(h.h[6]/scale)*point[0]+(h.h[7]/scale)*point[1]+h.h[8]/scale;
+            if (!first && std::signbit(z)!=negative) return false;
+            negative=std::signbit(z); first=false;
+        }
+        return true;
+    };
+    if (!valid_domain(H_est) || !valid_domain(H_gt)) return result;
+
     double total_corner_err = 0.0;
     double max_corner_err = 0.0;
 
@@ -68,12 +88,13 @@ HomographyEvalResult evaluate_homography(const Homography& H_est, const Homograp
         double x_est = 0.0, y_est = 0.0;
         double x_gt = 0.0, y_gt = 0.0;
 
-        H_est.apply(corners[i][0], corners[i][1], x_est, y_est);
-        H_gt.apply(corners[i][0], corners[i][1], x_gt, y_gt);
+        if (!H_est.project_checked(corners[i][0], corners[i][1], x_est, y_est)
+            || !H_gt.project_checked(corners[i][0], corners[i][1], x_gt, y_gt)) return HomographyEvalResult{};
 
         double dx = x_est - x_gt;
         double dy = y_est - y_gt;
-        double err = std::sqrt(dx * dx + dy * dy);
+        double err = std::hypot(dx, dy);
+        if (!std::isfinite(err)) return HomographyEvalResult{};
 
         total_corner_err += err;
         max_corner_err = std::max(max_corner_err, err);
@@ -95,18 +116,22 @@ HomographyEvalResult evaluate_homography(const Homography& H_est, const Homograp
             double x_est = 0.0, y_est = 0.0;
             double x_gt = 0.0, y_gt = 0.0;
 
-            H_est.apply(px, py, x_est, y_est);
-            H_gt.apply(px, py, x_gt, y_gt);
+            if (!H_est.project_checked(px, py, x_est, y_est)
+                || !H_gt.project_checked(px, py, x_gt, y_gt)) return HomographyEvalResult{};
 
             double dx = x_est - x_gt;
             double dy = y_est - y_gt;
-            total_grid_err += std::sqrt(dx * dx + dy * dy);
+            const double error=std::hypot(dx, dy);
+            if (!std::isfinite(error)) return HomographyEvalResult{};
+            total_grid_err += error;
             point_count++;
         }
     }
 
     result.mean_grid_error_px = (point_count > 0) ? (total_grid_err / point_count) : 0.0;
-    result.success = true;
+    result.success = std::isfinite(result.mean_corner_error_px)
+        && std::isfinite(result.max_corner_error_px) && std::isfinite(result.mean_grid_error_px);
+    if (!result.success) return HomographyEvalResult{};
     return result;
 }
 

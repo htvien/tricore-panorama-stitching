@@ -1,45 +1,46 @@
-# Dataset
+# Dataset chính
 
-## Cấu trúc
+Ba cặp chuẩn: `study`, `sky`, `classroom`. Một cặp thử thách: `challenge`.
 
-- `raw/`: ảnh gốc, giữ nguyên để đối chiếu và tái tạo dữ liệu.
-- `benchmark/`: ảnh đầu vào chuẩn hóa cho benchmark; tên file có dạng
-  `<site>_<left|right>_<width>.jpg`.
+| Mã | Mô tả | Địa điểm |
+|---|---|---|
+| study | Phòng tự học | Phòng tự học, Trường Đại học Khoa học Tự nhiên |
+| sky | Đô thị nhìn từ trên cao, cặp chụp v2 đã chọn | Tầng 11 của một tòa nhà trong KTX Khu B |
+| classroom | Phòng học | E305, Trường Đại học Khoa học Tự nhiên |
+| challenge | Cây và dãy nhà, nhiều độ sâu và cấu trúc lặp | Chưa xác nhận cụ thể |
 
-## Các cặp ảnh hiện có
+## Cấu trúc và tên file
 
-- `36`, `77`, `classroom`, `challenge`: mỗi tên có một ảnh left và một ảnh right.
-- Tên `36` và `77` được giữ theo file gốc; địa điểm/đăng ký site cụ thể cần được
-  mô tả thêm trong notebook. Không suy từ tên file rằng đã đủ site đăng ký.
-- Sáu file `36_*`, `77_*`, `challenge_*` mang đuôi `.jpg` nhưng nội dung là HEIC.
-  Hai file `classroom_*_original.jpg` là JPEG. Giữ nguyên các ảnh gốc này.
+- `raw/<pair_id>_<left|right>_original.jpg`: tám ảnh gốc, không sửa pixel.
+- `benchmark/<pair_id>_<left|right>_<width>.jpg`: 24 JPEG RGB cho bốn cặp × ba cỡ.
+- `benchmark/resize_manifest.csv`: đường dẫn tương đối, crop và kích thước.
+- `raw/para.heic`, `synthetic/source_1280.jpg` và manifest: nguồn correctness riêng.
 
-## Chuẩn hóa benchmark
+`sky_left_original.jpg` / `sky_right_original.jpg` chính là ảnh trước đây mang tên
+`sky_v2_left_original.jpg` / `sky_v2_right_original.jpg`, ban đầu
+`IMG_20261024_164315.jpg` / `IMG_20261024_164328.jpg`.
+Bộ sky chụp cũ và outside đã được loại bỏ, không nằm trong benchmark hoặc ZIP.
+
+## Chuẩn hóa
 
 ```bash
-python -m pip install Pillow pillow-heif
+python -m pip install -r requirements.txt
 python scripts/prepare_benchmark.py --dry-run
-python scripts/prepare_benchmark.py
+python scripts/prepare_benchmark.py --overwrite
 ```
 
-Script tự xác định đường dẫn từ repository, xoay theo EXIF, crop giữa ảnh về đúng
-16:9 và resize trực tiếp từ cùng ảnh crop sang 1280x720, 1920x1080, 3840x2160.
-Đầu ra là JPEG RGB thật, tương thích STB, kể cả khi đầu vào thực chất là HEIC.
+Xử lý EXIF → RGB → crop giữa đúng 16:9 → resize trực tiếp từ crop gốc sang
+1280×720, 1920×1080, 3840×2160 bằng LANCZOS, JPEG quality 95, subsampling 0.
+Tám ảnh ghép là JPEG 4080×2296; crop 4080×2295 chỉ bỏ một hàng pixel dưới cùng.
+Không upscale. Mặc định từ chối ghi đè, nguồn nhỏ hoặc cặp thiếu; `--overwrite`
+chỉ dùng khi chủ đích tái tạo. Ảnh gốc giữ nguyên.
 
-Ảnh HEIC hiện tại sau định hướng là 4032x2268, đã đúng 16:9. Classroom là
-4080x2296, crop thành 4080x2295. Tất cả đủ lớn cho bản 3840, không cần upscale.
-Lần chuẩn hóa này tạo 24 ảnh cho 4 cặp x 3 cỡ. Thư mục `benchmark/backup/` không
-được đọc làm đầu vào và không bị thay đổi bởi script.
+Nguồn synthetic riêng được chuẩn bị bằng `python scripts/prepare_synthetic_source.py`
+(cần pillow-heif cho HEIC). Notebook dùng JPEG đã kèm, không cần decoder HEIC.
 
-Mặc định script kiểm tra toàn bộ đầu vào trước khi ghi, từ chối thiếu cặp,
-upscale hoặc ghi đè file đã có. Chạy lại có chủ đích bằng `--overwrite`.
-`--allow-upscale` chỉ dành cho thử nghiệm có ghi nhãn, không thay thế ảnh gốc đủ lớn.
-`benchmark/resize_manifest.csv` lưu crop, kích thước, định dạng và cờ upscale.
+## Chia sẻ
 
-## Ảnh synthetic riêng
-
-`raw/para.jpg` được dành cho synthetic, script benchmark bỏ qua tên này có thông báo.
-File không ghép cặp khác vẫn bị từ chối; có thể thêm `--exclude <tên-file>` khi cần.
-Chạy `python scripts/prepare_synthetic_source.py` để tạo JPEG portable 1280×720
-trong `data/synthetic/` (cần Pillow và pillow-heif nếu nguồn HEIC).
-Notebook dùng JPEG đã kèm theo, không cần decoder HEIC để Run all.
+`python scripts/package_dataset.py` tạo `outputs/colab/Group17_Dataset.zip`.
+`python scripts/package_midterm.py` tạo gói notebook và source chạy trên Colab.
+Upload gói mới lên Drive nhóm, kiểm tra nội dung và quyền từ tài khoản người nhận.
+Tạo ZIP cục bộ không đồng nghĩa đã đồng bộ Drive.

@@ -13,6 +13,7 @@
 #include <cstring>
 #include <tuple>
 #include <filesystem>
+#include <charconv>
 
 #include "common.h"
 #include "versions.h"
@@ -26,9 +27,16 @@
 
 using namespace tricore;
 
-// ============================================================================
+static bool parse_integer(const char* value, int minimum, int& output) {
+    const char* end = value + std::strlen(value);
+    int parsed = 0;
+    const auto result = std::from_chars(value, end, parsed);
+    if (result.ec != std::errc{} || result.ptr != end || parsed < minimum) return false;
+    output = parsed;
+    return true;
+}
+
 // Kiến trúc bảng điều phối phiên bản thực thi (Dispatch Table)
-// ============================================================================
 
 using StitchFunction = bool (*)(const Image&, const Image&, Image&, const Params&, StageTimes&);
 
@@ -58,9 +66,7 @@ static const VersionInfo* find_version(int v) {
     return nullptr;
 }
 
-// ============================================================================
 // Các hàm tiện ích đọc/ghi ảnh từ đĩa (Wrapper cho STB)
-// ============================================================================
 
 static bool load_image(const std::string& path, Image& img) {
     int w = 0, h = 0, ch = 0;
@@ -107,9 +113,7 @@ static bool save_image(const std::string& path, const Image& img) {
     return true;
 }
 
-// ============================================================================
 // Hiển thị hướng dẫn sử dụng dòng lệnh
-// ============================================================================
 
 static void print_usage(const char* prog) {
     std::cout << "TriCore Panorama Stitcher (Group 17 - CSC14120)\n";
@@ -130,9 +134,7 @@ static void print_usage(const char* prog) {
     std::cout << "  --focal-px <F> Positive focal length in input pixels; cylindrical only (default: A width)\n";
 }
 
-// ============================================================================
 // Bộ xử lý chế độ đánh giá sai số Homography trên ảnh tổng hợp
-// ============================================================================
 
 static int run_synthetic_eval(const std::string& img_path, const std::string& h_gt_path,
                               double max_error_px, const std::string& artifact_dir) {
@@ -216,9 +218,7 @@ static int run_synthetic_eval(const std::string& img_path, const std::string& h_
     return passed ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-// ============================================================================
 // Hàm khởi nhập chính (main)
-// ============================================================================
 
 int main(int argc, char** argv) {
     if (argc < 2) {
@@ -270,9 +270,15 @@ int main(int argc, char** argv) {
     for (int i = 4; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--version" && i + 1 < argc) {
-            target_version = std::atoi(argv[++i]);
+            if (!parse_integer(argv[++i], 0, target_version)) {
+                std::cerr << "[Error] version must be a nonnegative integer.\n";
+                return EXIT_FAILURE;
+            }
         } else if (arg == "--runs" && i + 1 < argc) {
-            num_runs = std::max(1, std::atoi(argv[++i]));
+            if (!parse_integer(argv[++i], 1, num_runs)) {
+                std::cerr << "[Error] runs must be a positive integer.\n";
+                return EXIT_FAILURE;
+            }
         } else if (arg == "--projection" && i + 1 < argc) {
             const std::string surface = argv[++i];
             if (surface != "planar" && surface != "cylindrical") {
@@ -355,8 +361,8 @@ int main(int argc, char** argv) {
             return EXIT_FAILURE;
         }
 
-        // Xuất dòng dữ liệu CSV định dạng máy có thể phân tích được cho lượt chạy này
-        // CSV,version,width,height,stage1_ms,stage2_ms,stage3_ms,stage4_ms,stage5_ms,stage6_ms,transfer_ms,total_ms
+        // Xuất dòng dữ liệu CSV định dạng máy có thể phân tích được cho lượt chạy này:
+        // CSV, phiên bản, chiều rộng, chiều cao, thời gian từng stage (1-6), transfer_ms, total_ms
         std::cout << "CSV,"
                   << target_version << ","
                   << imgA.width << ","
@@ -405,8 +411,10 @@ int main(int argc, char** argv) {
               << std::right << std::setw(10) << "Share (%)\n";
     std::cout << "-----------------------------------------------------------------------\n";
 
-    auto print_row = [tot_avg](const char* name, double avg, double min, double max) {
-        double share = (tot_avg > 0.0) ? (avg / tot_avg * 100.0) : 0.0;
+    // Bản sao thường: C++17 không cho lambda bắt structured binding (nvcc cảnh báo #3357-D).
+    const double total_avg = tot_avg;
+    auto print_row = [total_avg](const char* name, double avg, double min, double max) {
+        double share = (total_avg > 0.0) ? (avg / total_avg * 100.0) : 0.0;
         std::cout << std::left  << std::setw(28) << name
                   << std::right << std::setw(12) << std::fixed << std::setprecision(3) << avg
                   << std::right << std::setw(12) << std::fixed << std::setprecision(3) << min

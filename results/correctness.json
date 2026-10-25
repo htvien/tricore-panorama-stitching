@@ -3,9 +3,9 @@
     "case": "translation",
     "matches": 905,
     "inliers": 905,
-    "mean_corner_px": 4.28383e-11,
-    "max_corner_px": 8.58515e-11,
-    "mean_grid_px": 1.96793e-11
+    "mean_corner_px": 4.28143e-11,
+    "max_corner_px": 8.58397e-11,
+    "mean_grid_px": 1.96959e-11
   },
   {
     "case": "projective",

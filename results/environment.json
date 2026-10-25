@@ -1,11 +1,13 @@
 {
-  "platform": "Windows-11-10.0.26200-SP0",
-  "cpu": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
-  "python": "3.12.10",
-  "compiler": "g++.EXE (Rev4, Built by MSYS2 project) 15.1.0\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
-  "gpu": "NVIDIA GeForce MX450",
+  "platform": "Windows-10-10.0.26300-SP0",
+  "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+  "colab": false,
+  "python": "3.11.9",
+  "compiler": "g++.EXE (MinGW-W64 x86_64-msvcrt-posix-seh, built by Brecht Sanders) 12.1.0\nCopyright (C) 2022 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+  "compile_flags": "C:\\mingw64\\bin\\g++.EXE -std=c++17 -O2 -Iinclude -Isrc -x c++",
+  "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU",
   "execution": "V0 CPU single-threaded; GPU not used",
-  "source_sha256": "2a6564c093a84635b9a5f9fc68fe45822c18592531b0ecd648dd5c555c5188bc",
+  "source_sha256": "ad4ce1054a1adeb5584f31191ad2e9c61cd2b02c3b77cb42fad65ee6241260ab",
   "runs": 5,
   "warmup": 1
 }

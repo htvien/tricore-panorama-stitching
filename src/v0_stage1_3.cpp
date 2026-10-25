@@ -140,8 +140,6 @@ void detect_keypoints(const Image& gray_img, std::vector<Keypoint>& keypoints, c
     const int width = gray_img.width;
     const int height = gray_img.height;
     const size_t count = static_cast<size_t>(width) * height;
-    std::vector<float> ix(count, 0.0f);
-    std::vector<float> iy(count, 0.0f);
     std::vector<float> sxx(count, 0.0f);
     std::vector<float> syy(count, 0.0f);
     std::vector<float> sxy(count, 0.0f);
@@ -160,8 +158,6 @@ void detect_keypoints(const Image& gray_img, std::vector<Keypoint>& keypoints, c
                 2.0f * gray_value(gray_img, x, y + 1) + gray_value(gray_img, x + 1, y + 1);
 
             const size_t index = static_cast<size_t>(y) * width + x;
-            ix[index] = gx;
-            iy[index] = gy;
             sxx[index] = gx * gx;
             syy[index] = gy * gy;
             sxy[index] = gx * gy;

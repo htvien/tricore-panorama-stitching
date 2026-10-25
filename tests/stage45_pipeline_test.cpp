@@ -1,5 +1,7 @@
-// Regression: featureless images must fail instead of producing an identity blend.
-// Also verify evaluation units against an independently known 3-4-5 translation.
+// Tác giả: Nhóm 17 TriCore (kiểm thử tích hợp và hồi quy; hỗ trợ bởi AI).
+// Tham khảo: Giao diện dự án và các phép biến đổi kiểm thử độc lập.
+// Kiểm thử hồi quy: ảnh không có đặc trưng phải báo lỗi thay vì tạo ra ảnh hòa trộn đồng nhất.
+// Đồng thời kiểm tra đơn vị đánh giá với phép tịnh tiến 3-4-5 đã biết độc lập.
 #include "versions.h"
 #include "eval_homography.h"
 #include "v0_stages.h"
@@ -23,7 +25,7 @@ int main() {
     assert(!warp_and_blend(a,b,bad,output,p) && output.empty());
     Homography good;
     assert(warp_and_blend(a,b,good,output,p) && output.width==64 && output.height==64);
-    // Cylindrical inverse sampling checked against an independent analytic ray.
+    // Lấy mẫu nghịch đảo hình trụ kiểm chứng theo tia giải tích độc lập.
     Image ramp(101,61,3);
     for (int y=0;y<61;++y) for (int x=0;x<101;++x) {
         ramp.at(x,y,0)=static_cast<uint8_t>(2*x);
@@ -37,20 +39,20 @@ int main() {
     const double ray_y=30+5/std::cos(0.2);
     assert(std::abs(output.at(50,35,0)-2*ray_x)<1);
     assert(std::abs(output.at(50,35,1)-3*ray_y)<1);
-    // Curved footprint: corners are empty; top centre must survive the bounds.
+    // Dấu vết cong: các góc bị trống; điểm giữa trên cùng phải nằm trong biên.
     assert(output.at(0,0,0)==0 && output.at(40,0,0)==100);
     Image black(101,61,3), white(101,61,3);
     std::fill(white.data.begin(),white.data.end(),100);
     assert(warp_and_blend(black,white,good,output,p));
-    assert(output.at(40,30,0)==50); // black is content, never a validity mask
+    assert(output.at(40,30,0)==50); // Màu đen là nội dung ảnh, không phải mặt nạ hợp lệ
     assert(!warp_and_blend(a,b,bad,output,p) && output.empty());
     p.focal_px=-1;
     assert(!warp_and_blend(a,b,good,output,p) && output.empty());
     p.focal_px=std::numeric_limits<double>::infinity();
     assert(!warp_and_blend(a,b,good,output,p) && output.empty());
     p=Params{};
-    // Independent synthetic geometry check: source=128 wide, crop=96,
-    // crop offset=32; forward warp translation (5,-3) gives GT (27,3).
+    // Kiểm tra hình học tổng hợp độc lập: ảnh gốc rộng 128, cắt 96,
+    // offset cắt = 32; phép tịnh tiến forward warp (5,-3) cho GT (27,3).
     Image source(128,64,3), cropA, cropB;
     for (int y=0;y<64;++y) for(int x=0;x<128;++x)
         for(int c=0;c<3;++c) source.at(x,y,c)=static_cast<uint8_t>(x+y);

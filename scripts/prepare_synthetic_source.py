@@ -1,4 +1,4 @@
-"""Decode the standalone source photograph into a portable synthetic-test JPEG."""
+"""Giải mã ảnh chụp gốc thành ảnh JPEG phục vụ kiểm thử dữ liệu tổng hợp (synthetic)."""
 import argparse
 import hashlib
 import json
@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--input', type=Path, default=ROOT/'data/raw/para.jpg')
+    parser.add_argument('--input', type=Path, default=ROOT/'data/raw/para.heic')
     parser.add_argument('--output', type=Path, default=ROOT/'data/synthetic/source_1280.jpg')
     parser.add_argument('--overwrite', action='store_true')
     args = parser.parse_args()
@@ -19,7 +19,7 @@ def main():
     try:
         import pillow_heif
     except ImportError:
-        pass  # Normal JPEG sources need only Pillow.
+        pass  # Ảnh nguồn JPEG thông thường chỉ cần thư viện Pillow.
     else:
         pillow_heif.register_heif_opener()
     from scripts.prepare_benchmark import center_crop_box
@@ -31,8 +31,14 @@ def main():
         image = image.crop(box).resize((1280,720), Image.Resampling.LANCZOS)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         image.save(args.output, 'JPEG', quality=95, subsampling=0)
-    manifest = dict(source=str(args.input.resolve()), source_sha256=hashlib.sha256(args.input.read_bytes()).hexdigest(),
-                    output=str(args.output.resolve()), width=1280, height=720,
+    def portable_path(path):
+        resolved = path.resolve()
+        try:
+            return resolved.relative_to(ROOT).as_posix()
+        except ValueError:
+            return resolved.as_posix()
+    manifest = dict(source=portable_path(args.input), source_sha256=hashlib.sha256(args.input.read_bytes()).hexdigest(),
+                    output=portable_path(args.output), width=1280, height=720,
                     crop=list(box), jpeg_quality=95, jpeg_subsampling=0,
                     output_sha256=hashlib.sha256(args.output.read_bytes()).hexdigest())
     args.output.with_name('source_manifest.json').write_text(json.dumps(manifest,indent=2),encoding='utf-8')

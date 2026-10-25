@@ -16,35 +16,28 @@
 
 ## 2. Cấu trúc thư mục
 
-```
+```text
 tricore-panorama-stitching/
-├── include/
-│   ├── stb_image.h           # Thư viện đọc ảnh (bên thứ ba - stb)
-│   └── stb_image_write.h     # Thư viện ghi ảnh (bên thứ ba - stb)
-├── src/
-│   ├── common.h              # Cấu trúc dữ liệu dùng chung (Image, Keypoint, Descriptor, Match, Homography, Params, StageTimes)
-│   ├── cuda_utils.cuh        # Macro CUDA_CHECK, CudaTimer, truy vấn thông tin GPU
-│   ├── versions.h            # Khai báo điểm vào (run_v0, run_v1, run_v2, run_v3)
-│   ├── v0_stages.h           # Khai báo hàm cho 6 giai đoạn
-│   ├── stb_impl.cpp          # Đơn vị biên dịch thư viện STB
-│   ├── main.cu               # Phân tích CLI, đọc/ghi ảnh STB, warm-up + N lần đo, xuất CSV
-│   ├── v0_sequential.cpp     # Điều phối pipeline tuần tự kèm đo thời gian std::chrono
-│   ├── v0_stage1_3.cpp       # [THÀNH VIÊN A] Giai đoạn 1-3 (chuyển xám, làm mờ, điểm đặc trưng, vector mô tả)
-│   ├── v0_stage4_5.cpp       # [THÀNH VIÊN B] Giai đoạn 4-5 (so khớp, DLT, RANSAC homography)
-│   ├── v0_stage6.cpp         # [THÀNH VIÊN C] Giai đoạn 6 (biến đổi ngược & hòa trộn dải mềm)
-│   ├── eval_homography.h     # Giao diện đánh giá sai số homography so với ground truth
-│   └── eval_homography.cpp   # Tính sai số tái chiếu (4 góc + lưới 10x10)
-├── scripts/
-│   ├── fetch_stb.sh          # Tải thư viện header STB từ GitHub
-│   ├── build.sh              # Biên dịch bằng nvcc (-O2 -std=c++17)
-│   └── run_benchmark.sh      # Chạy benchmark tự động đa độ phân giải
+├── src/                      # Pipeline V0, CLI, cấu trúc chung và helper CUDA
+├── include/                  # Thư viện STB bên thứ ba
+├── tests/                    # Test C++, CLI và ma trận ground truth
+├── scripts/                  # Chuẩn hóa dữ liệu, build, benchmark, gallery, đóng gói
 ├── notebook/
-│   └── Group17_Midterm.ipynb # Báo cáo Jupyter giữa kỳ (Mục 3.1–3.7 + Định luật Amdahl)
+│   └── Group17_Midterm.ipynb # Báo cáo chính, có mục lục
 ├── data/
-│   ├── raw/                  # Ảnh gốc, giữ nguyên từ nguồn chụp
-│   └── benchmark/            # Ảnh benchmark theo quy ước <site>_left/right_<width>.jpg
-├── results/                  # Ảnh ghép đầu ra và file CSV số liệu benchmark
+│   ├── raw/                  # Ảnh nguồn của bốn cặp và nguồn synthetic
+│   ├── benchmark/            # 24 JPEG benchmark chính + resize_manifest.csv
+│   ├── synthetic/            # Nguồn JPEG và manifest kiểm tra correctness
+│   └── README.md
+├── results/                  # Kết quả sinh tự động, xem results/README.md
+│   ├── stitched/             # Panorama benchmark chính
+├── docs/
+│   ├── README.md             # Mục lục tài liệu kỹ thuật
+│   └── guides/               # Hướng dẫn dữ liệu, test, projection
+├── outputs/colab/            # ZIP mới nhất để upload, không commit
+├── requirements.txt         # Toàn bộ thư viện Python (notebook & xử lý ảnh)
 ├── Makefile
+├── .gitignore
 └── README.md
 ```
 
@@ -54,7 +47,13 @@ tricore-panorama-stitching/
 
 - **Trình biên dịch**: `nvcc` (CUDA Toolkit 11.8+ hoặc 12.x) với hỗ trợ C++17, hoặc GCC 9+ / Clang 10+ / MSVC 2019+ khi không có CUDA.
 - **Thư viện phụ thuộc**: Chỉ dùng `stb_image` và `stb_image_write` - tự động tải về qua `scripts/fetch_stb.sh`.
-- **Python**: Python 3.8+ với `pandas`, `numpy`, `matplotlib`, `Pillow`, `nbformat`, `nbclient`, `ipykernel` (dùng cho notebook phân tích).
+- **Python**: Python 3.8+ phục vụ phân tích dữ liệu và chạy notebook:
+  ```bash
+  python -m pip install -r requirements.txt
+  ```
+Các thư mục `results/build`, `results/logs`, `results/synthetic` và kết quả projection
+được tạo khi chạy, không cần có sẵn. Không đặt backup, thư viện Python tải tạm
+hoặc kết quả của dataset cũ trong repo; chúng đã được lưu riêng ngoài repository.
 
 ### Tải thư viện phụ thuộc
 ```bash
@@ -100,9 +99,9 @@ cl /std:c++17 /O2 /EHsc /Iinclude /Isrc /TP ^
 
 **Ví dụ:**
 ```bash
-./stitch data/benchmark/36_left_1920.jpg \
-         data/benchmark/36_right_1920.jpg \
-         results/stitched/36_v0_1920.jpg \
+./stitch data/benchmark/study_left_1920.jpg \
+         data/benchmark/study_right_1920.jpg \
+         results/stitched/study_v0_1920.jpg \
          --version 0 --runs 5
 ```
 
@@ -124,11 +123,11 @@ Không cần đổi tên hay chép ảnh vào `data/raw/` trước; ảnh gốc 
 
 Output cho ví dụ trên:
 
-- Input đã chuẩn bị: `data/benchmark/manual/san_truong/san_truong_left_1280.jpg`
+- Input đã chuẩn bị: `data/extra/san_truong/san_truong_left_1280.jpg`
   và `san_truong_right_1280.jpg`, kèm `resize_manifest.csv`.
-- Panorama theo thư mục/quy ước notebook: `results/stitched/san_truong_v0_1280.png`.
-- Log: `results/logs/manual/san_truong_1280.log`.
-- Timing riêng: `results/manual/san_truong/timing_v0.csv`.
+- Panorama theo thư mục/quy ước notebook: `results/extra/san_truong/stitched/san_truong_v0_1280.png`.
+- Log: `results/extra/san_truong/logs/san_truong_1280.log`.
+- Timing riêng: `results/extra/san_truong/timing_v0.csv`.
 
 Input test nằm trong thư mục con để không tự lọt vào benchmark chính thức của notebook;
 không thay `results/timing_v0.csv`, environment hay manifest chính. Gallery notebook hiện
@@ -150,7 +149,7 @@ Nếu ghép thất bại, script trả mã lỗi và giữ log để chẩn đo�
 ```bash
 python scripts/compare_projections.py --build
 # Thử tiêu cự khác, lưu riêng để giữ lần so sánh trước:
-python scripts/compare_projections.py --binary results/projections/stitch.exe --sites 36 77 --focal-ratio 0.7 --output-dir results/projections_f07
+python scripts/compare_projections.py --binary results/projections/stitch.exe --sites study challenge --focal-ratio 0.7 --output-dir results/projections_f07
 ```
 
 Trên Linux/Colab, binary là `results/projections/stitch` (không có `.exe`).
@@ -162,14 +161,14 @@ chính thức trong `results/stitched/` và `results/timing_v0.csv`.
 Chạy trực tiếp sau khi build; tạo thư mục output trước:
 
 ```bash
-results/projections/stitch data/benchmark/36_left_1280.jpg data/benchmark/36_right_1280.jpg results/projections/36_planar.png --version 0 --runs 1 --projection planar
-results/projections/stitch data/benchmark/36_left_1280.jpg data/benchmark/36_right_1280.jpg results/projections/36_cylindrical.png --version 0 --runs 1 --projection cylindrical --focal-px 1280
+results/projections/stitch data/benchmark/study_left_1280.jpg data/benchmark/study_right_1280.jpg results/projections/study_planar.png --version 0 --runs 1 --projection planar
+results/projections/stitch data/benchmark/study_left_1280.jpg data/benchmark/study_right_1280.jpg results/projections/study_cylindrical.png --version 0 --runs 1 --projection cylindrical --focal-px 1280
 ```
 
 Windows dùng `results/projections/stitch.exe`. Mặc định vẫn `planar`;
 `--focal-px` chỉ dùng với cylindrical, mặc định bằng chiều rộng ảnh A.
 Khi đổi cỡ ảnh, cần đổi tiêu cự pixel cùng tỉ lệ. Xem
-[thiết kế và giới hạn](docs/projections.md): cylindrical ở đây đổi **mặt dựng ảnh
+[thiết kế và giới hạn](docs/guides/projections.md): cylindrical ở đây đổi **mặt dựng ảnh
 trong Stage 6**, giữ nguyên H/matches, không phải pipeline prewarp từng ảnh rồi
 ước lượng lại hình học. Correctness known-H vẫn chạy trong hệ tọa độ ảnh planar.
 
@@ -193,7 +192,7 @@ Trên Windows PowerShell, chạy từ thư mục dự án:
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test_stage45.ps1 -Integration
 ```
 
-Xem [hướng dẫn test Stage 4–5](docs/testing-stage45.md) để chạy unit test,
+Xem [hướng dẫn test Stage 4–5](docs/guides/testing-stage45.md) để chạy unit test,
 test ảnh thật, synthetic, đọc matches/inliers và hiểu giới hạn thuật toán.
 
 ---
@@ -220,14 +219,39 @@ Kết quả được lưu vào `results/timing_v0.csv` - sẵn sàng nhập vào
 
 ### Dataset hiện có
 
-`data/benchmark/` gồm `36`, `77`, `classroom`, `challenge`, mỗi cặp có đủ
+`data/benchmark/` gồm `study`, `sky`, `classroom`, `challenge`, mỗi cặp có đủ
 1280×720, 1920×1080, 3840×2160 (24 JPEG). Các ảnh được resize trực tiếp từ
 ảnh gốc đủ lớn, không upscale; xem `data/benchmark/resize_manifest.csv`.
-Tên địa điểm thật và việc đăng ký 3 site chuẩn cần nhóm xác nhận bên ngoài repo.
-`data/raw/para.jpg` là ảnh riêng cho synthetic, không phải cặp benchmark.
+Hai địa điểm đã xác nhận: phòng tự học và phòng E305 thuộc Trường Đại học Khoa học Tự nhiên. Sky là cảnh đô thị chụp từ tầng 11 của một tòa nhà trong KTX Khu B.
+`data/raw/para.heic` là ảnh riêng cho synthetic, không phải cặp benchmark.
 Xem [chuẩn bị dữ liệu](data/README.md).
 
 ## 8. Chạy lại đầy đủ giữa kỳ
+
+Notebook có mục lục liên kết và các phần 3.1–3.7 theo đề giữa kỳ. Gallery in
+đủ bốn cặp × ba độ phân giải: hai ảnh A/B ở trên, panorama đầy đủ ở dưới.
+`sky` chính thức dùng cặp chụp v2 đã chọn; bộ sky cũ và outside đã bỏ khỏi dataset.
+V0 là bản CPU hiện có; V1–V3 chưa triển khai, không có ảnh hay speedup CUDA.
+
+### Kiểm tra code trước khi benchmark
+
+```bash
+python scripts/midterm_workflow.py --build-only
+```
+
+Lệnh build mới V0 và chạy các test Stage 1–3, Stage 4–5, pipeline,
+`numerical_regression_test.cpp` và `cli_regression_test.py`. Bộ số học kiểm tra
+Gaussian với tích chập 2D độc lập, bit BRIEF tham chiếu, Top-K/NMS, homography
+không hợp lệ/khác hệ số tỉ lệ, reset output khi lỗi và hai chế độ blending.
+Test CLI từ chối số sai định dạng, tràn số và số lượt không dương; vẫn cho phép
+`--runs 1` để thử chức năng. Các test này không thay thế benchmark năm lượt
+hoặc yêu cầu Run all trên Colab.
+
+`Params.blend_mode = 0` dùng feathering (mặc định), `1` dùng trung bình cộng
+ở vùng chồng lấp; giá trị khác bị từ chối. Bộ đánh giá homography trả
+`success=false` và sai số vô cực nếu ma trận/phép chiếu không hợp lệ.
+
+### Tạo kết quả đo mới
 
 ```bash
 python -m pip install Pillow pandas numpy matplotlib nbformat nbclient ipykernel
@@ -255,5 +279,5 @@ V1–V3 chưa triển khai; kế hoạch V1 cuối cùng đưa cả 6 stage lên
    hai synthetic PASS và gallery. Lưu lại notebook **cùng output Colab** để nộp.
 
 Kết quả lưu trên máy hiện tại chỉ chứng minh CPU Run all tại máy đó;
-chưa chứng minh đã chạy thành công trên Colab/nvcc. Quyền link Drive, đăng ký
-site và việc nộp bài cần nhóm kiểm tra riêng.
+chưa chứng minh đã chạy thành công trên Colab/nvcc. Quyền link Drive
+và việc nộp bài cần nhóm kiểm tra riêng.

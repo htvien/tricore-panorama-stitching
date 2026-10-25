@@ -1,5 +1,6 @@
 // File: v0_stages.h
-// Tác giả: Nhóm 17 - TriCore
+// Tác giả: Nhóm 17 - TriCore (Huỳnh Trọng Viên, Cao Quốc Tuấn, Nguyễn Kim Quốc)
+// Tham khảo bên ngoài: Không
 // Mục đích: Khai báo hàm cho 6 giai đoạn trong pipeline xử lý tuần tự (V0)
 
 #pragma once
@@ -9,9 +10,7 @@
 
 namespace tricore {
 
-// ============================================================================
 // Giai đoạn 1-3: Tiền xử lý & Trích xuất đặc trưng mức thấp (Phụ trách: Cao Quốc Tuấn)
-// ============================================================================
 
 /**
  * @brief Giai đoạn 1a: Chuyển đổi ảnh RGB sang ảnh mức xám (grayscale) 8-bit 1 kênh.
@@ -37,9 +36,7 @@ void detect_keypoints(const Image& gray_img, std::vector<Keypoint>& keypoints, c
 void compute_descriptors(const Image& gray_img, const std::vector<Keypoint>& keypoints,
                          std::vector<Descriptor>& descriptors, const Params& params);
 
-// ============================================================================
 // Giai đoạn 4-5: So khớp đặc trưng & Ước lượng hình học (Phụ trách: Nguyễn Kim Quốc)
-// ============================================================================
 
 /**
  * @brief Giai đoạn 4: So khớp vector mô tả bằng khoảng cách Hamming vét cạn (brute-force), kiểm tra tỉ số Lowe và đối sánh chéo.
@@ -69,15 +66,13 @@ bool estimate_homography_ransac(const std::vector<Keypoint>& kptsA,
                                 std::vector<int>& inlier_indices,
                                 const Params& params);
 
-// ============================================================================
 // Giai đoạn 6: Biến đổi hình học khung vẽ & Hòa trộn (Phụ trách: Huỳnh Trọng Viên)
-// ============================================================================
 
 /**
  * @brief Giai đoạn 6: Cấp phát khung vẽ (canvas), biến đổi ngược kết hợp nội suy song tuyến và hòa trộn dải mềm.
  * Uốn ảnh B vào hệ tọa độ của ảnh A và làm mịn chuyển tiếp tại vùng chồng lấp.
  */
-// Returns false and clears out on invalid H/canvas; never silently returns A.
+// Trả về false và xóa out nếu H/canvas không hợp lệ; không bao giờ âm thầm trả về ảnh A.
 bool warp_and_blend(const Image& A, const Image& B, const Homography& H, Image& out, const Params& params);
 
 } // namespace tricore

@@ -26,8 +26,7 @@ __pycache__/
 .ipynb_checkpoints/
 
 # Generated outputs
-results/stitched/*
-!results/stitched/.gitkeep
+results/stitched/
 
 # Benchmark input images are intentionally tracked so teammates can clone
 # the repository and run the benchmark without an extra data download.
@@ -52,5 +51,4 @@ outputs/colab/
 /results/build/
 /results/synthetic/
 /results/projections*/
-/data/benchmark/manual/
-/results/manual/
+/results/logs/
