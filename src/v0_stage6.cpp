@@ -4,7 +4,7 @@
 //   Algorithms and Applications", 2nd ed. (chương ghép ảnh).
 // Mục đích: Cài đặt tuần tự (CPU, 1 luồng) cho giai đoạn 6 của V0:
 //   biến đổi ngược (inverse warping) và hòa trộn feathering.
-//
+
 // Lý do chọn phương pháp:
 //   - Inverse warping: mỗi pixel đích tự "lấy" màu từ ảnh B qua H^-1, nên không bị lỗ hổng
 //     như forward warping.
@@ -30,7 +30,7 @@ namespace {
 constexpr double kMaxCanvasScale = 8.0;
 constexpr double kMaxCanvasPixels = 100000000.0; // Giới hạn cứng cấp phát bộ nhớ canvas: 300 MB RGB
 
-// ---- Truy cập ma trận homography ----
+// Truy cập ma trận homography
 // GIẢ ĐỊNH: Homography lưu 9 phần tử theo hàng trong thành viên h[9] (H[r][c] = h[3*r + c]).
 // Nếu common.h khai báo khác thì chỉ cần sửa hàm này, ví dụ:
 //   double m[3][3] -> trả về H.m[r][c];
