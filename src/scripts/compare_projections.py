@@ -1,7 +1,7 @@
 """So sánh phép chiếu phẳng (planar) và hình trụ (cylindrical) với cùng ảnh đầu vào và ma trận H.
 
-python scripts/compare_projections.py --build
-python scripts/compare_projections.py --sites study sky --focal-ratio 0.7
+python src/scripts/compare_projections.py --build
+python src/scripts/compare_projections.py --sites study sky --focal-ratio 0.7
 """
 from pathlib import Path
 import argparse
@@ -16,6 +16,12 @@ if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 if hasattr(sys.stderr, 'reconfigure'):
     sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+
+# Khi chạy dưới dạng subprocess (python src/scripts/compare_projections.py ...),
+# Python chỉ thêm src/scripts/ vào sys.path. Cần thêm repo root để import src.scripts.*
+_repo_root = str(Path(__file__).resolve().parents[2])
+if _repo_root not in sys.path:
+    sys.path.insert(0, _repo_root)
 
 from PIL import Image, ImageDraw
 from src.scripts.midterm_workflow import ROOT, CORE, command
