@@ -35,8 +35,12 @@ results/stitched/
 .DS_Store
 Thumbs.db
 
-# Gói ZIP tạo để chạy Colab
-outputs/colab/
+# Gói Colab, bản sao notebook và artifact kiểm tra cục bộ.
+# ZIP nộp đặt ở gốc repo để có thể đưa lên Git có chủ đích.
+/outputs/
+/tmp/
+/data/benchmark/manual/
+/results/manual/
 
 # Log chạy thử
 *.log
