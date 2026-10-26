@@ -1,7 +1,7 @@
 """So sánh phép chiếu phẳng (planar) và hình trụ (cylindrical) với cùng ảnh đầu vào và ma trận H.
 
 python src/scripts/compare_projections.py --build
-python src/scripts/compare_projections.py --sites study sky --focal-ratio 0.7
+python src/scripts/compare_projections.py --sites bedroom sky --focal-ratio 0.7
 """
 from pathlib import Path
 import argparse
@@ -50,7 +50,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', action='store_true')
     parser.add_argument('--binary', type=Path)
-    parser.add_argument('--sites', nargs='+', default=['study', 'sky', 'classroom', 'challenge'])
+    parser.add_argument('--sites', nargs='+', default=['bedroom', 'sky', 'classroom', 'challenge'])
     parser.add_argument('--width', type=int, default=1280)
     parser.add_argument('--focal-ratio', type=float, default=1.0,
                         help='Focal length / input width; uncalibrated trial, default 1')

@@ -1,24 +1,23 @@
 # Dataset chính
 
-Ba cặp chuẩn: `study`, `sky`, `classroom`. Một cặp thử thách: `challenge`.
+Ba cặp chuẩn: `bedroom`, `sky`, `classroom`. Một cặp thử thách: `challenge`.
 
 | Mã | Mô tả | Địa điểm |
 |---|---|---|
-| study | Phòng tự học | Phòng tự học, Trường Đại học Khoa học Tự nhiên |
+| bedroom | Phòng ngủ | Phòng ngủ cá nhân |
 | sky | Đô thị nhìn từ trên cao, cặp chụp v2 đã chọn | Tầng 11 của một tòa nhà trong KTX Khu B |
 | classroom | Phòng học | E305, Trường Đại học Khoa học Tự nhiên |
 | challenge | Cây và dãy nhà, nhiều độ sâu và cấu trúc lặp | Chưa xác nhận cụ thể |
 
 ## Cấu trúc và tên file
 
-- `raw/<pair_id>_<left|right>_original.jpg`: tám ảnh gốc, không sửa pixel.
+- `raw/<pair_id>_<left|right>_original.<jpg|HEIC>`: tám ảnh gốc, không sửa pixel.
 - `benchmark/<pair_id>_<left|right>_<width>.jpg`: 24 JPEG RGB cho bốn cặp × ba cỡ.
 - `benchmark/resize_manifest.csv`: đường dẫn tương đối, crop và kích thước.
-- `raw/para.heic`, `synthetic/source_1280.jpg` và manifest: nguồn correctness riêng.
+- `raw/hoda.heic`, `synthetic/source_1280.jpg` và manifest: nguồn correctness riêng (đổi từ `para.heic`).
 
-`sky_left_original.jpg` / `sky_right_original.jpg` chính là ảnh trước đây mang tên
-`sky_v2_left_original.jpg` / `sky_v2_right_original.jpg`, ban đầu
-`IMG_20261024_164315.jpg` / `IMG_20261024_164328.jpg`.
+`sky_left_original.HEIC` / `sky_right_original.HEIC` là ảnh gốc định dạng HEIC (thay thế cho file `.jpg` ở mã nguồn cũ).
+`classroom_left_original.jpg` / `classroom_right_original.jpg` được cập nhật bộ ảnh chụp mới tại phòng E305.
 Bộ sky chụp cũ và outside đã được loại bỏ, không nằm trong benchmark hoặc ZIP.
 
 ## Chuẩn hóa

@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--input', type=Path, default=ROOT/'data/raw/para.heic')
+    parser.add_argument('--input', type=Path, default=ROOT/'data/raw/hoda.heic')
     parser.add_argument('--output', type=Path, default=ROOT/'data/synthetic/source_1280.jpg')
     parser.add_argument('--overwrite', action='store_true')
     args = parser.parse_args()

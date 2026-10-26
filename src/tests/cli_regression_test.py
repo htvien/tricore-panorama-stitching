@@ -10,8 +10,8 @@ def main():
     root = Path(__file__).resolve().parents[2]
     with tempfile.TemporaryDirectory(prefix='tricore_cli_') as temp:
         output = Path(temp)/'panorama.png'
-        base = [str(binary), 'data/benchmark/study_left_1280.jpg',
-                'data/benchmark/study_right_1280.jpg', str(output)]
+        base = [str(binary), 'data/benchmark/bedroom_left_1280.jpg',
+                'data/benchmark/bedroom_right_1280.jpg', str(output)]
         for option, values, message in [
             ('--version', ['abc', '', '0abc', '-1', '1.5', '999999999999999999999'],
              'version must be a nonnegative integer'),

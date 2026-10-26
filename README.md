@@ -99,9 +99,9 @@ cl /std:c++17 /O2 /EHsc /Iinclude /Isrc /TP ^
 
 **Ví dụ:**
 ```bash
-./stitch data/benchmark/study_left_1920.jpg \
-         data/benchmark/study_right_1920.jpg \
-         results/stitched/study_v0_1920.jpg \
+./stitch data/benchmark/bedroom_left_1920.jpg \
+         data/benchmark/bedroom_right_1920.jpg \
+         results/stitched/bedroom_v0_1920.jpg \
          --version 0 --runs 5
 ```
 
@@ -149,7 +149,7 @@ Nếu ghép thất bại, script trả mã lỗi và giữ log để chẩn đo�
 ```bash
 python src/scripts/compare_projections.py --build
 # Thử tiêu cự khác, lưu riêng để giữ lần so sánh trước:
-python src/scripts/compare_projections.py --binary results/projections/stitch.exe --sites study challenge --focal-ratio 0.7 --output-dir results/projections_f07
+python src/scripts/compare_projections.py --binary results/projections/stitch.exe --sites bedroom challenge --focal-ratio 0.7 --output-dir results/projections_f07
 ```
 
 Trên Linux/Colab, binary là `results/projections/stitch` (không có `.exe`).
@@ -161,8 +161,8 @@ chính thức trong `results/stitched/` và `results/timing_v0.csv`.
 Chạy trực tiếp sau khi build; tạo thư mục output trước:
 
 ```bash
-results/projections/stitch data/benchmark/study_left_1280.jpg data/benchmark/study_right_1280.jpg results/projections/study_planar.png --version 0 --runs 1 --projection planar
-results/projections/stitch data/benchmark/study_left_1280.jpg data/benchmark/study_right_1280.jpg results/projections/study_cylindrical.png --version 0 --runs 1 --projection cylindrical --focal-px 1280
+results/projections/stitch data/benchmark/bedroom_left_1280.jpg data/benchmark/bedroom_right_1280.jpg results/projections/bedroom_planar.png --version 0 --runs 1 --projection planar
+results/projections/stitch data/benchmark/bedroom_left_1280.jpg data/benchmark/bedroom_right_1280.jpg results/projections/bedroom_cylindrical.png --version 0 --runs 1 --projection cylindrical --focal-px 1280
 ```
 
 Windows dùng `results/projections/stitch.exe`. Mặc định vẫn `planar`;
@@ -219,11 +219,11 @@ Kết quả được lưu vào `results/timing_v0.csv` - sẵn sàng nhập vào
 
 ### Dataset hiện có
 
-`data/benchmark/` gồm `study`, `sky`, `classroom`, `challenge`, mỗi cặp có đủ
+`data/benchmark/` gồm `bedroom`, `sky`, `classroom`, `challenge`, mỗi cặp có đủ
 1280×720, 1920×1080, 3840×2160 (24 JPEG). Các ảnh được resize trực tiếp từ
 ảnh gốc đủ lớn, không upscale; xem `data/benchmark/resize_manifest.csv`.
-Hai địa điểm đã xác nhận: phòng tự học và phòng E305 thuộc Trường Đại học Khoa học Tự nhiên. Sky là cảnh đô thị chụp từ tầng 11 của một tòa nhà trong KTX Khu B.
-`data/raw/para.heic` là ảnh riêng cho synthetic, không phải cặp benchmark.
+Địa điểm xác nhận: phòng ngủ cá nhân, phòng E305 thuộc Trường Đại học Khoa học Tự nhiên. Sky là cảnh đô thị chụp từ tầng 11 của một tòa nhà trong KTX Khu B.
+`data/raw/hoda.heic` là ảnh riêng cho synthetic (được đổi tên từ `para.heic`), không phải cặp benchmark.
 Xem [chuẩn bị dữ liệu](data/README.md).
 
 ## 8. Chạy lại đầy đủ giữa kỳ

@@ -1,5 +1,5 @@
 {
-  "source": "data/raw/para.heic",
+  "source": "data/raw/hoda.heic",
   "source_sha256": "90ef26b26ae6c2dc3a45afb8b9f8d5b0fbc38145c0324767bc6f9554de758339",
   "output": "data/synthetic/source_1280.jpg",
   "width": 1280,

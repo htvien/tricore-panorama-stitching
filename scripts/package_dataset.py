@@ -17,7 +17,7 @@ def package():
     manifest = ROOT / 'data/benchmark/resize_manifest.csv'
     with manifest.open(encoding='utf-8', newline='') as stream:
         rows = list(csv.DictReader(stream))
-    sites = {'study', 'sky', 'classroom', 'challenge'}
+    sites = {'bedroom', 'sky', 'classroom', 'challenge'}
     expected = {(site, side, width, height)
                 for site in sites for side in ('left', 'right')
                 for width, height in ((1280, 720), (1920, 1080), (3840, 2160))}

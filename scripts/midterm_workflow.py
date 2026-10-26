@@ -105,7 +105,7 @@ def build():
 
 def dataset():
     from PIL import Image
-    sites = ['study', 'sky', 'classroom', 'challenge']
+    sites = ['bedroom', 'sky', 'classroom', 'challenge']
     expected = {f'{site}_{side}_{width}.jpg' for site in sites
                 for side in ['left', 'right'] for width in [1280, 1920, 3840]}
     actual = {p.name for p in (ROOT/'data/benchmark').glob('*.jpg')}
@@ -245,7 +245,7 @@ def overlap_percent(h, width, height):
     return 100.0*area/(width*height)
 
 
-def sweep(widths=(1280, 3840), sites=('study', 'sky', 'classroom', 'challenge')):
+def sweep(widths=(1280, 3840), sites=('bedroom', 'sky', 'classroom', 'challenge')):
     """Thí nghiệm độ nhạy tham số (tests/param_sweep.cpp). Chỉ dùng để chẩn đoán, không phải benchmark thời gian."""
     suffix = '.exe' if os.name == 'nt' else ''
     tool = ROOT/'results/build'/('param_sweep'+suffix)

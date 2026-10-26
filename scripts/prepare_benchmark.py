@@ -22,7 +22,7 @@ else:
 
 
 SIZES = ((1280, 720), (1920, 1080), (3840, 2160))
-EXCLUDED_RAW = ("para.jpg", "para.heic")
+EXCLUDED_RAW = ("para.jpg", "para.heic", "hoda.jpg", "hoda.heic")
 NAME = re.compile(r"(?P<site>.+)_(?P<side>left|right)(?:_original)?$", re.IGNORECASE)
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".tif", ".tiff", ".webp"}
 FIELDS = ("source", "source_format", "site", "side", "oriented_width", "oriented_height",
@@ -45,7 +45,7 @@ def discover(input_dir, exclude=EXCLUDED_RAW):
     for path in sorted(input_dir.iterdir()):
         if not path.is_file() or path.suffix.lower() not in EXTENSIONS:
             continue
-        if path.name in exclude:
+        if path.name.lower() in [e.lower() for e in exclude]:
             print(f"[SKIP] {path.name}: excluded synthetic/supplementary source")
             continue
         match = NAME.fullmatch(path.stem)

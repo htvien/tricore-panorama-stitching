@@ -30,7 +30,7 @@ không phải nghiệm panorama 360°. Nếu có tiêu cự hiệu chuẩn, truy
 
 ```bash
 python scripts/compare_projections.py --build
-python scripts/compare_projections.py --binary results/projections/stitch.exe --sites study sky --focal-ratio 0.7 --output-dir results/projections_f07
+python scripts/compare_projections.py --binary results/projections/stitch.exe --sites bedroom sky --focal-ratio 0.7 --output-dir results/projections_f07
 ```
 
 Linux/Colab bỏ `.exe`. Có thể đổi `--width 1920` hay `3840`, f được nhân theo width.

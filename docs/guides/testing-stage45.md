@@ -43,7 +43,7 @@ và Amdahl trực tiếp từ CSV. Timer total gồm điều phối giữa stage
 
 ## Synthetic theo cách thầy Nghĩa mô tả
 
-Nguồn hiện tại là `data/synthetic/source_1280.jpg`, tạo từ ảnh gốc `data/raw/para.jpg`;
+Nguồn hiện tại là `data/synthetic/source_1280.jpg`, tạo từ ảnh gốc `data/raw/hoda.heic`;
 `source_manifest.json` lưu nguồn và checksum. Để chuẩn bị lại ảnh JPEG này:
 
 ```bash

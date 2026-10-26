@@ -1,6 +1,6 @@
 [
   {
-    "site": "study",
+    "site": "bedroom",
     "width": 1280,
     "height": 720,
     "keypoints_a": 1318,
@@ -10,7 +10,7 @@
     "inlier_pct": 89.453125,
     "canvas_w": 2414,
     "canvas_h": 1194,
-    "overlap_pct": 52.3194484126661,
+    "overlap_pct": 43.6,
     "H": [
       0.511289,
       0.0137673,
@@ -22,10 +22,10 @@
       1.30213e-05,
       1.0
     ],
-    "output": "results\\stitched\\study_v0_1280.png"
+    "output": "results\\stitched\\bedroom_v0_1280.png"
   },
   {
-    "site": "study",
+    "site": "bedroom",
     "width": 1920,
     "height": 1080,
     "keypoints_a": 2000,
@@ -47,10 +47,10 @@
       1.61424e-05,
       1.0
     ],
-    "output": "results\\stitched\\study_v0_1920.png"
+    "output": "results\\stitched\\bedroom_v0_1920.png"
   },
   {
-    "site": "study",
+    "site": "bedroom",
     "width": 3840,
     "height": 2160,
     "keypoints_a": 2000,
@@ -72,7 +72,7 @@
       2.09968e-05,
       1.0
     ],
-    "output": "results\\stitched\\study_v0_3840.png"
+    "output": "results\\stitched\\bedroom_v0_3840.png"
   },
   {
     "site": "sky",
