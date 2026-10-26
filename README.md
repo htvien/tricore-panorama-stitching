@@ -19,9 +19,9 @@
 ```text
 tricore-panorama-stitching/
 ├── src/                      # Pipeline V0, CLI, cấu trúc chung và helper CUDA
+│   ├── scripts/              # Chuẩn hóa dữ liệu, build, benchmark, gallery, đóng gói
+│   └── tests/                # Test C++, CLI và ma trận ground truth
 ├── include/                  # Thư viện STB bên thứ ba
-├── tests/                    # Test C++, CLI và ma trận ground truth
-├── scripts/                  # Chuẩn hóa dữ liệu, build, benchmark, gallery, đóng gói
 ├── notebook/
 │   └── Group17_Midterm.ipynb # Báo cáo chính, có mục lục
 ├── data/
@@ -57,7 +57,7 @@ hoặc kết quả của dataset cũ trong repo; chúng đã được lưu riên
 
 ### Tải thư viện phụ thuộc
 ```bash
-bash scripts/fetch_stb.sh
+bash src/scripts/fetch_stb.sh
 ```
 
 ---
@@ -66,8 +66,8 @@ bash scripts/fetch_stb.sh
 
 ### Google Colab
 ```bash
-chmod +x scripts/*.sh
-bash scripts/build.sh
+chmod +x src/scripts/*.sh
+bash src/scripts/build.sh
 # hoặc
 make
 ```
@@ -112,7 +112,7 @@ Cài `pillow-heif` nếu ảnh là HEIC/HEIF (kể cả HEIC có đuôi `.jpg`):
 
 ```powershell
 python -m pip install Pillow pillow-heif
-python scripts/test_planar.py "D:\photos\left.jpg" "D:\photos\right.jpg" --name san_truong --width 1280
+python src/scripts/test_planar.py "D:\photos\left.jpg" "D:\photos\right.jpg" --name san_truong --width 1280
 ```
 
 Script nhận A/B bằng hai đối số đầu, dùng lại helper của `prepare_benchmark.py`:
@@ -135,9 +135,9 @@ liệt kê bốn site cố định nên chưa tự hiển thị tên test mới.
 
 ```powershell
 # Đủ cả ba cỡ như notebook; ảnh gốc phải đủ 3840x2160 sau crop:
-python scripts/test_planar.py "D:\photos\left.jpg" "D:\photos\right.jpg" --name san_truong --all-sizes --overwrite
+python src/scripts/test_planar.py "D:\photos\left.jpg" "D:\photos\right.jpg" --name san_truong --all-sizes --overwrite
 # Xem nhanh bằng 1 lượt đo; không dùng làm benchmark chính thức:
-python scripts/test_planar.py "D:\photos\left.jpg" "D:\photos\right.jpg" --name test_nhanh --width 1280 --runs 1
+python src/scripts/test_planar.py "D:\photos\left.jpg" "D:\photos\right.jpg" --name test_nhanh --width 1280 --runs 1
 ```
 
 Chọn `--width 1920`/`3840` nếu cần một cỡ khác. Dùng `--overwrite` để chạy lại cùng tên,
@@ -147,9 +147,9 @@ Nếu ghép thất bại, script trả mã lỗi và giữ log để chẩn đo�
 ### So sánh planar / cylindrical (V0 CPU)
 
 ```bash
-python scripts/compare_projections.py --build
+python src/scripts/compare_projections.py --build
 # Thử tiêu cự khác, lưu riêng để giữ lần so sánh trước:
-python scripts/compare_projections.py --binary results/projections/stitch.exe --sites study challenge --focal-ratio 0.7 --output-dir results/projections_f07
+python src/scripts/compare_projections.py --binary results/projections/stitch.exe --sites study challenge --focal-ratio 0.7 --output-dir results/projections_f07
 ```
 
 Trên Linux/Colab, binary là `results/projections/stitch` (không có `.exe`).
@@ -174,7 +174,7 @@ trong Stage 6**, giữ nguyên H/matches, không phải pipeline prewarp từng 
 
 ### Chế độ đánh giá homography tổng hợp
 ```bash
-./stitch --eval-synthetic data/synthetic/source_1280.jpg tests/data/H_projective.txt --max-error-px 1 --save-synthetic results/synthetic/projective
+./stitch --eval-synthetic data/synthetic/source_1280.jpg src/tests/data/H_projective.txt --max-error-px 1 --save-synthetic results/synthetic/projective
 ```
 
 Từ một ảnh gốc, chương trình crop hai ảnh có overlap (mỗi crop rộng 75% ảnh),
@@ -189,7 +189,7 @@ kiểm thử nhóm chọn cho hai biến đổi nhẹ, không phải yêu cầu 
 Trên Windows PowerShell, chạy từ thư mục dự án:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test_stage45.ps1 -Integration
+powershell -NoProfile -ExecutionPolicy Bypass -File src/scripts/test_stage45.ps1 -Integration
 ```
 
 Xem [hướng dẫn test Stage 4–5](docs/guides/testing-stage45.md) để chạy unit test,
@@ -212,7 +212,7 @@ CSV,<version>,<width>,<height>,<stage1_ms>,...,<stage6_ms>,<transfer_ms>,<total_
 ## 7. Chạy Benchmark Tự Động
 
 ```bash
-bash scripts/run_benchmark.sh data/benchmark results/timing_v0.csv
+bash src/scripts/run_benchmark.sh data/benchmark results/timing_v0.csv
 ```
 
 Kết quả được lưu vào `results/timing_v0.csv` - sẵn sàng nhập vào notebook `notebook/Group17_Midterm.ipynb` để phân tích và vẽ biểu đồ.
@@ -236,7 +236,7 @@ V0 là bản CPU hiện có; V1–V3 chưa triển khai, không có ảnh hay sp
 ### Kiểm tra code trước khi benchmark
 
 ```bash
-python scripts/midterm_workflow.py --build-only
+python src/scripts/midterm_workflow.py --build-only
 ```
 
 Lệnh build mới V0 và chạy các test Stage 1–3, Stage 4–5, pipeline,
@@ -255,7 +255,7 @@ hoặc yêu cầu Run all trên Colab.
 
 ```bash
 python -m pip install Pillow pandas numpy matplotlib nbformat nbclient ipykernel
-python scripts/midterm_workflow.py
+python src/scripts/midterm_workflow.py
 ```
 
 Workflow build mới từ `src/` (ưu tiên nvcc, fallback g++/clang++), chạy test,
@@ -274,7 +274,7 @@ V1–V3 chưa triển khai; kế hoạch V1 cuối cùng đưa cả 6 stage lên
 1. Upload notebook từ gói `outputs/colab/Group17_Midterm.zip` lên Colab.
 2. Chọn runtime (CPU đủ cho V0; GPU cho bước kiểm tra nvcc sau này).
 3. Run all. Nếu chưa có repo trong runtime, cell setup sẽ yêu cầu upload ZIP đó;
-   chọn ZIP có `src/`, `include/`, `scripts/`, `tests/`, `data/` đi kèm.
+   chọn ZIP có `src/`, `src/scripts/`, `src/tests/`, `include/`, `data/` đi kèm.
 4. Đợi hoàn thành benchmark, kiểm tra mọi cell không có exception, 60 timing rows,
    hai synthetic PASS và gallery. Lưu lại notebook **cùng output Colab** để nộp.
 

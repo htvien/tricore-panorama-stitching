@@ -7,13 +7,13 @@ của nhóm dùng assert. V0 chạy CPU một luồng.
 ## Test nhanh phần Quốc
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test_stage45.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File src/scripts/test_stage45.ps1
 ```
 
 Linux/Colab:
 
 ```bash
-g++ -std=c++17 -O2 -Wall -Wextra -pedantic -Iinclude -Isrc tests/stage45_test.cpp src/v0_stage4_5.cpp -o /tmp/stage45_test
+g++ -std=c++17 -O2 -Wall -Wextra -pedantic -Iinclude -Isrc src/tests/stage45_test.cpp src/v0_stage4_5.cpp -o /tmp/stage45_test
 /tmp/stage45_test
 ```
 
@@ -25,12 +25,12 @@ Hồi quy phép nhân ma trận DLT được bắt bằng test hình học này.
 ## Chạy toàn bộ giữa kỳ
 
 ```bash
-python scripts/midterm_workflow.py
+python src/scripts/midterm_workflow.py
 ```
 
-Hoặc PowerShell `scripts/test_stage45.ps1 -Integration`. Workflow build mới và chạy
+Or PowerShell `src/scripts/test_stage45.ps1 -Integration`. Workflow build mới và chạy
 smoke Stage 1–3, unit Stage 4–5, regression pipeline rồi synthetic và benchmark.
-Chỉ build/test nhanh: `python scripts/midterm_workflow.py --build-only`.
+Chỉ build/test nhanh: `python src/scripts/midterm_workflow.py --build-only`.
 Pipeline regression kiểm tra ảnh rỗng; metric dịch (3,4) = 5 px;
 Stage 6 từ chối H singular/NaN/canvas quá lớn/horizon cắt ảnh; identity hợp lệ;
 crop+warp có vị trí điểm và H_gt biết trước.
@@ -48,11 +48,11 @@ Nguồn hiện tại là `data/synthetic/source_1280.jpg`, tạo từ ảnh gố
 
 ```bash
 python -m pip install Pillow pillow-heif
-python scripts/prepare_synthetic_source.py
+python src/scripts/prepare_synthetic_source.py
 ```
 
 ```powershell
-.\results\build\stitch.exe --eval-synthetic data/synthetic/source_1280.jpg tests/data/H_projective.txt --max-error-px 1 --save-synthetic results/synthetic/projective
+.\results\build\stitch.exe --eval-synthetic data/synthetic/source_1280.jpg src/tests/data/H_projective.txt --max-error-px 1 --save-synthetic results/synthetic/projective
 ```
 
 Trên Linux executable là `results/build/stitch`. Từ một ảnh gốc: crop trái A và
@@ -60,7 +60,7 @@ crop phải B (mỗi crop 75% chiều rộng, overlap 50% chiều rộng ảnh g
 bằng **W thuận** đọc từ fixture. Ma trận thật B đã warp → A là
 `H_gt = T_crop * inverse(W)`. Translation crop và warp đều phải có trong H_gt.
 Lưu A.png, B.png, H_gt.txt, H_est.txt, panorama.png trong thư mục đã chọn.
-File `tests/data/H_*.txt` giờ biểu diễn **W**, không phải H_gt cuối cùng.
+File `src/tests/data/H_*.txt` giờ biểu diễn **W**, không phải H_gt cuối cùng.
 
 Báo mean/max sai số tái chiếu 4 góc và mean sai số 100 điểm lưới (pixel).
 Hai case translation/projective phải đạt ngưỡng 1 px nhóm chọn. Negative test

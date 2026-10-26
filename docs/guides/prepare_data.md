@@ -29,20 +29,20 @@ python -m pip install Pillow pillow-heif
 Kiểm tra trước, chưa tạo ảnh:
 
 ```powershell
-python scripts/prepare_benchmark.py --dry-run
+python src/scripts/prepare_benchmark.py --dry-run
 ```
 
 Nếu hợp lệ, chạy:
 
 ```powershell
-python scripts/prepare_benchmark.py
+python src/scripts/prepare_benchmark.py
 ```
 
 Nếu đã có kết quả từ lần trước:
 
 ```powershell
-python scripts/prepare_benchmark.py --dry-run --overwrite
-python scripts/prepare_benchmark.py --overwrite
+python src/scripts/prepare_benchmark.py --dry-run --overwrite
+python src/scripts/prepare_benchmark.py --overwrite
 ```
 
 **4. Kiểm tra đầu ra**
@@ -80,6 +80,6 @@ python -m pip install Pillow pillow-heif
 ### Bước 3: Chạy test, có thể thay tham số đường dẫn ảnh để test nhiều trường hợp
 
 ```
-python scripts/test_planar.py "D:\2026-2027_HKI\LTSS\Project\tricore-panorama-stitching\data\raw\test_left.jpg" "D:\2026-2027_HKI\LTSS\Project\tricore-panorama-stitching\data\raw\test_right.jpg" --name test --width 1280
+python src/scripts/test_planar.py "D:\2026-2027_HKI\LTSS\Project\tricore-panorama-stitching\data\raw\test_left.jpg" "D:\2026-2027_HKI\LTSS\Project\tricore-panorama-stitching\data\raw\test_right.jpg" --name test --width 1280
 
 ```
