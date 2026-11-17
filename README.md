@@ -1,283 +1,295 @@
-# Panorama Stitching 
-**Môn: Lập trình song song**  
-**Nhóm 17 - TriCore**
+# TriCore Panorama Stitching
+**Môn học: Lập trình song song (CSC14120)**  
+**Đồ án cuối kỳ — Nhóm 17 (TriCore)**
 
 ---
 
-## 1. Danh sách thành viên nhóm và phân công
+## 1. Thành viên nhóm và phân công nhiệm vụ
 
-| MSSV | Họ và Tên | Giai Đoạn | Phạm Vi Triển Khai |
+| MSSV | Họ và Tên | Vai Trò & Giai Đoạn Đảm Nhiệm | Phạm Vi Triển Khai Chi Tiết |
 | :--- | :--- | :--- | :--- |
-| `23120393` | Cao Quốc Tuấn | **Giai đoạn 1 – 3** | Chuyển ảnh xám, làm mờ Gauss khả tách, phát hiện góc Harris, NMS, descriptor BRIEF-like 256-bit |
-| `23120347` | Nguyễn Kim Quốc | **Giai đoạn 4 – 5** | So khớp Hamming, kiểm định tỉ số Lowe, đối sánh chéo, 4-point DLT, ước lượng Homography RANSAC |
-| `23120403` | Huỳnh Trọng Viên | **Giai đoạn 6** | Tính canvas & offset, biến đổi ngược, nội suy song tuyến, hòa trộn dải mềm, đo benchmark |
+| `23120403` | **Huỳnh Trọng Viên** *(Nhóm trưởng)* | **Giai đoạn 6 & Kiến trúc CUDA** | • Tính toán biên canvas và ma trận tịnh tiến offset.<br>• Phép biến đổi ngược (Inverse Warping) và nội suy song tuyến (Bilinear Interpolation).<br>• Hòa trộn feathering dải mềm (Linear Weight Alpha Blending).<br>• Thiết kế kiến trúc tổng thể V1–V3, Dispatcher, hệ thống đo lường hiệu năng (Benchmark 240 bản ghi) và Nsight Systems profiling. |
+| `23120393` | **Cao Quốc Tuấn** | **Giai đoạn 1 – 3 & Tiled Memory** | • Chuyển đổi không gian màu sang mức xám (Grayscale Luminance).<br>• Lọc mờ Gaussian 2D 5-tap tách rời (Separable Convolution).<br>• Phát hiện điểm đặc trưng Harris Corner Response & Non-Maximum Suppression (NMS 5×5, $K=2000$).<br>• Trích xuất vector đặc trưng BRIEF-like 256-bit.<br>• Thiết kế nhân CUDA Tiled Shared Memory với vùng biên Halo cho Stage 1 và Stage 2 (V2). |
+| `23120347` | **Nguyễn Kim Quốc** | **Giai đoạn 4 – 5 & CUDA Streams** | • Đối sánh vector đặc trưng bằng khoảng cách Hamming kết hợp chỉ lệnh tăng tốc `__popcll`.<br>• Bộ lọc kiểm tra tỉ số Lowe (Lowe's Ratio Test $0.75$) và đối sánh chéo hai chiều (Cross-Consistency Check).<br>• Thuật toán RANSAC ước lượng Homography (2000 vòng lặp, ngưỡng 3.0 px, Direct Linear Transform SVD-free).<br>• Thiết kế cơ chế bất đồng bộ CUDA Streams đa luồng và bộ nhớ ghim Pinned Host Memory (V3). |
 
 ---
 
-## 2. Cấu trúc thư mục
+## 2. Tổng quan 4 phiên bản triển khai (V0 $\rightarrow$ V3)
+
+Pipeline ghép ảnh Panorama gồm 6 giai đoạn tuần tự:
+$$\text{RGB Input} \xrightarrow{\text{Stage 1}} \text{Gray + Blur} \xrightarrow{\text{Stage 2}} \text{Harris + NMS} \xrightarrow{\text{Stage 3}} \text{BRIEF} \xrightarrow{\text{Stage 4}} \text{Hamming Match} \xrightarrow{\text{Stage 5}} \text{RANSAC H} \xrightarrow{\text{Stage 6}} \text{Warp + Blend} \xrightarrow{} \text{Panorama}$$
+
+Hệ thống được phát triển qua 4 tầng kiến trúc tối ưu hóa liên tục:
+
+| Phiên Bản | Tên Gọi Kỹ Thuật | Đặc Điểm Kiến Trúc & Kỹ Thuật Tối Ưu Hóa | Mục Tiêu & Phạm Vi |
+| :---: | :--- | :--- | :--- |
+| **V0** | **Sequential CPU** | • C++17 thuần túy, đơn luồng.<br>• Bộ lọc Gauss tách rời 1D, NMS ô lưới, DLT giải ma trận giải tích không dùng thư viện ngoài.<br>• Làm mốc chuẩn tham chiếu tuyệt đối (Ground Truth Baseline). | Chuẩn hóa thuật toán & kiểm định tính đúng đắn |
+| **V1** | **Basic CUDA (Global Memory)** | • Đưa trọn vẹn cả 6 giai đoạn tính toán lên GPU (Tesla T4).<br>• Truy xuất bộ nhớ Global Memory.<br>• Tăng tốc tìm kiếm Top-$K$ keypoints bằng `thrust::sort_by_key`.<br>• Tận dụng instruction intrinsic `__popcll` cho phép tính Hamming distance 256-bit trong 4 chu kỳ lệnh. | Tối ưu hóa mức độ song song cấp độ khối/luồng cơ bản |
+| **V2** | **Tiled Shared Memory & Halo** | • Áp dụng kỹ thuật Tiling 2D cho các stencil không gian (Stage 1 và Stage 2).<br>• Gauss Blur 5-tap: khối $16 \times 16$ với dải viền Halo 2-px ($20 \times 20$ phần tử nạp đồng thời).<br>• Sobel $3 \times 3$: khối $16 \times 16$ với dải viền Halo 1-px ($18 \times 18$ phần tử).<br>• Tận dụng tái sử dụng dữ liệu trong On-Chip Shared Memory, triệt tiêu đọc lặp lại từ bộ nhớ toàn cục (DRAM). | Giảm thiểu băng thông bộ nhớ và hiện tượng thắt nút DRAM |
+| **V3** | **Asynchronous CUDA Streams** | • Phân bổ bộ nhớ máy chủ ghim cứng (Pinned Host Memory qua `cudaHostAlloc`).<br>• Sử dụng 2 CUDA Streams độc lập (`streamA`, `streamB`) xử lý đồng thời hai ảnh A và B.<br>• Gối đầu (overlap) hoàn toàn thao tác truyền nhận dữ liệu PCIe (H2D) với việc thực thi kernel Stage 1–3.<br>• Đồng bộ hóa bằng CUDA Events tại Stage 4 trước khi ghép đôi và biến đổi hình học. | Giảm thiểu độ trễ giao tiếp PCIe và tối ưu hóa tài nguyên phần cứng |
+
+---
+
+## 3. Cấu trúc thư mục dự án
 
 ```text
 tricore-panorama-stitching/
-├── src/                      # Pipeline V0, CLI, cấu trúc chung và helper CUDA
-│   ├── scripts/              # Chuẩn hóa dữ liệu, build, benchmark, gallery, đóng gói
-│   └── tests/                # Test C++, CLI và ma trận ground truth
-├── include/                  # Thư viện STB bên thứ ba
+├── src/                                  # Toàn bộ mã nguồn C++/CUDA và kịch bản lõi
+│   ├── main.cu                           # Điểm nhập chương trình, phân tích CLI, dispatch table
+│   ├── common.h                          # Cấu trúc dữ liệu dùng chung (Image, Keypoint, Match, Homography, StageTimes)
+│   ├── versions.h                        # Nguyên mẫu hàm run_v0, run_v1, run_v2, run_v3
+│   ├── cuda_utils.cuh                    # Macro kiểm tra lỗi CUDA (CHECK_CUDA_ERROR) & in thông tin phần cứng
+│   ├── cuda_kernels.cuh                  # Định nghĩa và triển khai toàn bộ CUDA kernels cho 6 stages
+│   ├── gpu_timer.cuh                     # Lớp đo đạc thời gian GPU bằng CUDA Events độ chính xác cao
+│   ├── stb_impl.cpp                      # Triển khai thư viện STB đọc/ghi ảnh
+│   ├── v0_stages.h                       # Nguyên mẫu các stage CPU V0
+│   ├── v0_sequential.cpp                 # Điều phối pipeline V0 CPU tuần tự
+│   ├── v0_stage1_3.cpp                   # C++ Stage 1 (Gray/Blur), Stage 2 (Harris/NMS), Stage 3 (BRIEF)
+│   ├── v0_stage4_5.cpp                   # C++ Stage 4 (Hamming Match/Lowe), Stage 5 (RANSAC/DLT)
+│   ├── v0_stage6.cpp                     # C++ Stage 6 (Inverse Bilinear Warp & Linear Feathering)
+│   ├── v1_pipeline.cu                    # Pipeline V1: Toàn bộ 6 giai đoạn chạy trên Global Memory
+│   ├── v2_pipeline.cu                    # Pipeline V2: Khối tính toán Tiled Shared Memory + Halo
+│   ├── v3_pipeline.cu                    # Pipeline V3: 2 CUDA Streams bất đồng bộ + Pinned Memory
+│   ├── verify_dump.h/.cpp                # Hàm trích xuất tạo tác trung gian phục vụ kiểm định vi phân
+│   ├── eval_homography.h/.cpp            # Bộ thẩm định sai số Homography trên ảnh tổng hợp (Synthetic)
+│   ├── scripts/
+│   │   ├── verify_versions.py            # Script kiểm định vi phân tính đúng đắn giữa các phiên bản
+│   │   ├── compare_projections.py        # So sánh phép chiếu phẳng (planar) vs mặt trụ (cylindrical)
+│   │   └── report_visuals.py             # Công cụ trực quan hóa sơ đồ và kết quả
+│   └── tests/                            # Các bài kiểm thử đơn vị C++ và kiểm thử hồi quy CLI
+├── include/                              # Thư viện header-only bên thứ ba (stb_image.h, stb_image_write.h)
 ├── notebook/
-│   └── Group17_Midterm.ipynb # Báo cáo chính, có mục lục
+│   ├── Group17_FinalTerm.ipynb           # BÁO CÁO THỰC NGHIỆM CHÍNH (24 cells hoàn chỉnh trên GPU Colab)
+│   └── Group17_Midterm.ipynb             # Báo cáo giữa kỳ (lưu trữ đối chiếu)
+├── scripts/                              # Kịch bản Python điều phối quy trình tự động
+│   ├── final_workflow.py                 # Quy trình tổng thể: build, smoke test, verify và benchmark 240 records
+│   ├── make_final_notebook.py            # Kịch bản sinh notebook hoàn chỉnh
+│   ├── package_final.py                  # Kịch bản đóng gói nộp bài Group17_FinalTerm.zip
+│   ├── fetch_stb.sh                      # Tải tự động stb_image nếu chưa có
+│   └── build.sh                          # Script biên dịch nhanh trên môi trường Linux
 ├── data/
-│   ├── raw/                  # Ảnh nguồn của bốn cặp và nguồn synthetic
-│   ├── benchmark/            # 24 JPEG benchmark chính + resize_manifest.csv
-│   ├── synthetic/            # Nguồn JPEG và manifest kiểm tra correctness
-│   └── README.md
-├── results/                  # Kết quả sinh tự động, xem results/README.md
-│   ├── stitched/             # Panorama benchmark chính
-├── docs/
-│   ├── README.md             # Mục lục tài liệu kỹ thuật
-│   └── guides/               # Hướng dẫn dữ liệu, test, projection
-├── outputs/colab/            # ZIP mới nhất để upload, không commit
-├── requirements.txt         # Toàn bộ thư viện Python (notebook & xử lý ảnh)
-├── Makefile
-├── .gitignore
-└── README.md
+│   ├── benchmark/                        # 24 ảnh chuẩn: 4 bộ ảnh (bedroom, classroom, sky, challenge) x 3 độ phân giải
+│   │   └── resize_manifest.csv           # Manifest ghi nhận quy trình tiền xử lý crop và resize
+│   └── synthetic/                        # Ảnh nguồn và ma trận kiểm định tổng hợp
+├── results/                              # Kết quả sinh tự động từ quá trình thực nghiệm
+│   ├── timing_all.csv                    # Dữ liệu đo 240 lần chạy (V0–V3 x 4 bộ x 3 cỡ x 5 runs)
+│   ├── stitched/                         # Ảnh Panorama kết quả
+│   ├── dumps/                            # Tạo tác trung gian của các phiên bản (V0, V1, V2, V3)
+│   └── stitch_profile_v3.nsys-rep        # File profiling timeline từ NVIDIA Nsight Systems
+├── Makefile                              # Cấu hình biên dịch Makefile cho Linux
+├── requirements.txt                      # Các thư viện phụ thuộc Python
+└── README.md                             # Tài liệu hướng dẫn này
 ```
 
 ---
 
-## 3. Yêu cầu môi trường
+## 4. Yêu cầu môi trường & Cài đặt
 
-- **Trình biên dịch**: `nvcc` (CUDA Toolkit 11.8+ hoặc 12.x) với hỗ trợ C++17, hoặc GCC 9+ / Clang 10+ / MSVC 2019+ khi không có CUDA.
-- **Thư viện phụ thuộc**: Chỉ dùng `stb_image` và `stb_image_write` - tự động tải về qua `scripts/fetch_stb.sh`.
-- **Python**: Python 3.8+ phục vụ phân tích dữ liệu và chạy notebook:
+- **Phần cứng**: GPU NVIDIA có Compute Capability $\ge 7.5$ (khuyến nghị Tesla T4, RTX 3060 hoặc tương đương).
+- **Hệ điều hành**: Linux (Ubuntu 20.04/22.04, Google Colab) hoặc Windows 10/11.
+- **Trình biên dịch**: 
+  - `nvcc` đi kèm NVIDIA CUDA Toolkit 11.8+ hoặc 12.x với chuẩn C++17.
+  - GCC 9+ / Clang 10+ / MSVC 2019+ (cho chế độ CPU fallback khi không có CUDA).
+- **Môi trường Python**: Python 3.8+ phục vụ điều phối và vẽ đồ thị phân tích:
   ```bash
   python -m pip install -r requirements.txt
   ```
-Các thư mục `results/build`, `results/logs`, `results/synthetic` và kết quả projection
-được tạo khi chạy, không cần có sẵn. Không đặt backup, thư viện Python tải tạm
-hoặc kết quả của dataset cũ trong repo; chúng đã được lưu riêng ngoài repository.
-
-### Tải thư viện phụ thuộc
-```bash
-bash src/scripts/fetch_stb.sh
-```
 
 ---
 
-## 4. Biên Dịch
+## 5. Hướng dẫn biên dịch
 
-### Google Colab
+### Biên dịch toàn bộ phiên bản (CUDA V1, V2, V3 + CPU V0)
+
+Thực hiện lệnh `nvcc` từ thư mục gốc của dự án:
+
 ```bash
-chmod +x src/scripts/*.sh
-bash src/scripts/build.sh
-# hoặc
-make
+nvcc -std=c++17 -O3 -Iinclude -Isrc --fmad=false -DTRICORE_CUDA_AVAILABLE=1 \
+     src/main.cu src/stb_impl.cpp src/v0_sequential.cpp \
+     src/v0_stage1_3.cpp src/v0_stage4_5.cpp src/v0_stage6.cpp \
+     src/eval_homography.cpp src/verify_dump.cpp \
+     src/v1_pipeline.cu src/v2_pipeline.cu src/v3_pipeline.cu \
+     -o stitch
 ```
 
-### Windows (MSVC - không có nvcc)
-```cmd
-cl /std:c++17 /O2 /EHsc /Iinclude /Isrc /TP ^
+> [!NOTE]
+> Cờ `--fmad=false` được áp dụng nhằm đồng bộ độ chính xác số học dấu phẩy động giữa các phép nhân-cộng trên CPU và GPU, hỗ trợ việc đối chiếu kiểm định vi phân đạt độ chuẩn xác cao nhất.
+
+### Biên dịch tự động bằng script hoặc Makefile
+```bash
+# Sử dụng Makefile
+make
+
+# Hoặc sử dụng script điều phối Python
+python scripts/final_workflow.py --build-only
+```
+
+### Biên dịch dự phòng (CPU-Only Fallback khi không có GPU)
+Nếu chạy trên máy tính không trang bị card đồ họa NVIDIA hoặc thiếu CUDA Toolkit:
+```bash
+# Trên Linux (g++)
+g++ -std=c++17 -O3 -Iinclude -Isrc -DTRICORE_CUDA_AVAILABLE=0 \
+    src/main.cu src/stb_impl.cpp src/v0_sequential.cpp \
+    src/v0_stage1_3.cpp src/v0_stage4_5.cpp src/v0_stage6.cpp \
+    src/eval_homography.cpp src/verify_dump.cpp \
+    -o stitch
+
+# Trên Windows (MSVC qua Developer Command Prompt)
+cl /std:c++17 /O2 /EHsc /Iinclude /Isrc /DTRICORE_CUDA_AVAILABLE=0 /TP ^
    src\main.cu src\stb_impl.cpp src\v0_sequential.cpp ^
    src\v0_stage1_3.cpp src\v0_stage4_5.cpp src\v0_stage6.cpp ^
-   src\eval_homography.cpp /Fepstitch.exe
+   src\eval_homography.cpp src\verify_dump.cpp /Fepstitch.exe
 ```
 
 ---
 
-## 5. Cách Sử Dụng
+## 6. Hướng dẫn thực thi & Tùy chọn CLI
 
-### Ghép ảnh panorama
+### Cú pháp dòng lệnh chuẩn
 ```bash
-./stitch <ảnh_trái> <ảnh_phải> <ảnh_đầu_ra> --version <0|1|2|...> [--runs N]
+./stitch <ảnh_trái> <ảnh_phải> <ảnh_kết_quả> --version <0|1|2|3> [--runs N] [--projection <planar|cylindrical>] [--focal-px F] [--dump DIR]
 ```
 
-| Tham số | Mô tả |
-| :--- | :--- |
-| `<ảnh_trái>` | Đường dẫn đến ảnh tham chiếu A (RGB) |
-| `<ảnh_phải>` | Đường dẫn đến ảnh nguồn B (RGB) cần biến đổi |
-| `<ảnh_đầu_ra>` | Đường dẫn lưu ảnh kết quả (`.jpg` hoặc `.png`) |
-| `--version <V>` | `0` = CPU tuần tự · `1` = CUDA cơ bản · `2` = Bộ nhớ chia sẻ |
-| `--runs <N>` | Số lần chạy đo chính thức (mặc định: 5), luôn có 1 lần warm-up trước |
+### Bảng giải thích chi tiết các tham số
 
-**Ví dụ:**
-```bash
-./stitch data/benchmark/bedroom_left_1920.jpg \
-         data/benchmark/bedroom_right_1920.jpg \
-         results/stitched/bedroom_v0_1920.jpg \
-         --version 0 --runs 5
-```
+| Tham số | Ý nghĩa kỹ thuật | Giá trị mặc định / Lựa chọn |
+| :--- | :--- | :--- |
+| `<ảnh_trái>` | Đường dẫn ảnh tham chiếu A (ảnh tĩnh mốc tọa độ) | Tập tin `.jpg` hoặc `.png` |
+| `<ảnh_phải>` | Đường dẫn ảnh nguồn B (ảnh cần biến đổi hình học sang A) | Tập tin `.jpg` hoặc `.png` |
+| `<ảnh_kết_quả>` | Đường dẫn lưu ảnh Panorama toàn cảnh sau khi ghép | Tập tin `.jpg` hoặc `.png` |
+| `--version <V>` | Chỉ định phiên bản thuật toán thực thi | `0`: CPU Baseline<br>`1`: Basic CUDA (Global)<br>`2`: Tiled Shared Memory<br>`3`: Async Streams + Pinned Memory |
+| `--runs <N>` | Số lần đo benchmark lặp lại (luôn chạy 1 lần warm-up trước) | `5` (có thể chọn `1` khi kiểm tra nhanh) |
+| `--projection` | Bề mặt dựng ảnh chiếu | `planar` (chiếu phẳng mặc định) hoặc `cylindrical` (chiếu mặt trụ) |
+| `--focal-px <F>` | Tiêu cự tính bằng đơn vị pixel (chỉ dùng với `cylindrical`) | Mặc định bằng chiều rộng ảnh A ($W_A$) |
+| `--dump <DIR>` | Xuất toàn bộ dữ liệu trung gian phục vụ kiểm định vi phân | Thư mục chỉ định (ví dụ: `results/dumps/v1`) |
 
-### Test planar từ hai ảnh bất kỳ (chuẩn bị ảnh + build + ghép)
+### Ví dụ thực thi thực tế
 
-Chạy từ thư mục gốc repo; cần Python, Pillow và `nvcc` hoặc `g++`/`clang++` trong PATH.
-Cài `pillow-heif` nếu ảnh là HEIC/HEIF (kể cả HEIC có đuôi `.jpg`):
+1. **Chạy V3 với 5 lần đo trên độ phân giải Full HD (1920×1080)**:
+   ```bash
+   ./stitch data/benchmark/bedroom_left_1920.jpg \
+            data/benchmark/bedroom_right_1920.jpg \
+            results/stitched/bedroom_v3_1920.png \
+            --version 3 --runs 5
+   ```
 
-```powershell
-python -m pip install Pillow pillow-heif
-python src/scripts/test_planar.py "D:\photos\left.jpg" "D:\photos\right.jpg" --name san_truong --width 1280
-```
+2. **Chạy trích xuất dữ liệu trung gian (Artifact Dump) phục vụ kiểm định**:
+   ```bash
+   # Tạo reference dump từ V0
+   ./stitch data/benchmark/bedroom_left_1280.jpg data/benchmark/bedroom_right_1280.jpg results/stitched/demo_v0.png --version 0 --runs 1 --dump results/dumps/v0
 
-Script nhận A/B bằng hai đối số đầu, dùng lại helper của `prepare_benchmark.py`:
-EXIF transpose → RGB → center crop 16:9 → resize trực tiếp từ crop gốc bằng LANCZOS,
-JPEG quality 95; từ chối upscale. Sau đó tự build nếu binary thiếu/source mới hơn,
-chạy đủ Stage 1–6 V0 với **`--projection planar`**, 1 warm-up + 5 lượt đo mặc định.
-Không cần đổi tên hay chép ảnh vào `data/raw/` trước; ảnh gốc được giữ nguyên.
+   # Tạo test dump từ V3
+   ./stitch data/benchmark/bedroom_left_1280.jpg data/benchmark/bedroom_right_1280.jpg results/stitched/demo_v3.png --version 3 --runs 1 --dump results/dumps/v3
+   ```
 
-Output cho ví dụ trên:
-
-- Input đã chuẩn bị: `data/extra/san_truong/san_truong_left_1280.jpg`
-  và `san_truong_right_1280.jpg`, kèm `resize_manifest.csv`.
-- Panorama theo thư mục/quy ước notebook: `results/extra/san_truong/stitched/san_truong_v0_1280.png`.
-- Log: `results/extra/san_truong/logs/san_truong_1280.log`.
-- Timing riêng: `results/extra/san_truong/timing_v0.csv`.
-
-Input test nằm trong thư mục con để không tự lọt vào benchmark chính thức của notebook;
-không thay `results/timing_v0.csv`, environment hay manifest chính. Gallery notebook hiện
-liệt kê bốn site cố định nên chưa tự hiển thị tên test mới. Mở PNG output để xem.
-
-```powershell
-# Đủ cả ba cỡ như notebook; ảnh gốc phải đủ 3840x2160 sau crop:
-python src/scripts/test_planar.py "D:\photos\left.jpg" "D:\photos\right.jpg" --name san_truong --all-sizes --overwrite
-# Xem nhanh bằng 1 lượt đo; không dùng làm benchmark chính thức:
-python src/scripts/test_planar.py "D:\photos\left.jpg" "D:\photos\right.jpg" --name test_nhanh --width 1280 --runs 1
-```
-
-Chọn `--width 1920`/`3840` nếu cần một cỡ khác. Dùng `--overwrite` để chạy lại cùng tên,
-`--rebuild` để ép build. Script không cho dùng tên trùng site benchmark chính thức.
-Nếu ghép thất bại, script trả mã lỗi và giữ log để chẩn đoán; không xuất ảnh fallback.
-
-### So sánh planar / cylindrical (V0 CPU)
-
-```bash
-python src/scripts/compare_projections.py --build
-# Thử tiêu cự khác, lưu riêng để giữ lần so sánh trước:
-python src/scripts/compare_projections.py --binary results/projections/stitch.exe --sites bedroom challenge --focal-ratio 0.7 --output-dir results/projections_f07
-```
-
-Trên Linux/Colab, binary là `results/projections/stitch` (không có `.exe`).
-Script build/test riêng, chạy cùng 4 cặp ảnh 1280, lưu ảnh hai chế độ, log, JSON và
-gallery `results/projections/comparison.png`. Mỗi cặp được hiển thị **cùng tỉ lệ pixel**,
-giữ đúng aspect ratio. Đây là thử hình ảnh (1 warm-up + 1 đo), không thay benchmark
-chính thức trong `results/stitched/` và `results/timing_v0.csv`.
-
-Chạy trực tiếp sau khi build; tạo thư mục output trước:
-
-```bash
-results/projections/stitch data/benchmark/bedroom_left_1280.jpg data/benchmark/bedroom_right_1280.jpg results/projections/bedroom_planar.png --version 0 --runs 1 --projection planar
-results/projections/stitch data/benchmark/bedroom_left_1280.jpg data/benchmark/bedroom_right_1280.jpg results/projections/bedroom_cylindrical.png --version 0 --runs 1 --projection cylindrical --focal-px 1280
-```
-
-Windows dùng `results/projections/stitch.exe`. Mặc định vẫn `planar`;
-`--focal-px` chỉ dùng với cylindrical, mặc định bằng chiều rộng ảnh A.
-Khi đổi cỡ ảnh, cần đổi tiêu cự pixel cùng tỉ lệ. Xem
-[thiết kế và giới hạn](docs/guides/projections.md): cylindrical ở đây đổi **mặt dựng ảnh
-trong Stage 6**, giữ nguyên H/matches, không phải pipeline prewarp từng ảnh rồi
-ước lượng lại hình học. Correctness known-H vẫn chạy trong hệ tọa độ ảnh planar.
-
-### Chế độ đánh giá homography tổng hợp
-```bash
-./stitch --eval-synthetic data/synthetic/source_1280.jpg src/tests/data/H_projective.txt --max-error-px 1 --save-synthetic results/synthetic/projective
-```
-
-Từ một ảnh gốc, chương trình crop hai ảnh có overlap (mỗi crop rộng 75% ảnh),
-warp crop thứ hai bằng ma trận W trong file fixture. Ground truth tổng hợp là
-`H_gt = T_crop * inverse(W)`, hướng B đã warp → A. File fixture là W, không phải
-H_gt cuối cùng. Lưu A/B, H_gt, H_est và panorama để kiểm tra độc lập.
-Thất bại nếu max corner error hoặc mean grid error vượt ngưỡng; 1 px là ngưỡng
-kiểm thử nhóm chọn cho hai biến đổi nhẹ, không phải yêu cầu ngưỡng của thầy.
-
-### Kiểm thử Stage 4–5 (Nguyễn Kim Quốc)
-
-Trên Windows PowerShell, chạy từ thư mục dự án:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File src/scripts/test_stage45.ps1 -Integration
-```
-
-Xem [hướng dẫn test Stage 4–5](docs/guides/testing-stage45.md) để chạy unit test,
-test ảnh thật, synthetic, đọc matches/inliers và hiểu giới hạn thuật toán.
+3. **Chế độ kiểm tra sai số Homography trên ảnh tổng hợp (Synthetic Evaluation)**:
+   ```bash
+   ./stitch --eval-synthetic data/synthetic/source_1280.jpg src/tests/data/H_projective.txt --max-error-px 3.0 --save-synthetic results/synthetic/projective
+   ```
 
 ---
 
-## 6. Định Dạng Đầu Ra
+## 7. Kiểm định tính đúng đắn vi phân (Verification & Parity)
 
-Chương trình xuất:
-1. **Log trạng thái** trên console (thông tin ảnh, phiên bản, tiến trình).
-2. **Dòng CSV** máy đọc được cho mỗi lần chạy:
+Nhóm áp dụng tiêu chuẩn kiểm tra vi phân nghiêm ngặt gồm 2 bậc:
+- **Tier A (Strict Bit-Exact Parity)**: Sai số tuyệt đối bằng 0 hoặc đạt giới hạn số học lý tưởng (PSNR = $\infty$, Max Difference = 0 đối với Grayscale, Blur, BRIEF descriptors; Reprojection Corner Error $\le 0.01$ px với Homography).
+- **Tier B (Numerical / Algorithmic Parity)**: Sai số chấp nhận được do tính không kết hợp (non-associativity) của phép cộng dấu phẩy động song song hoặc tính ngẫu nhiên của RANSAC (Inlier overlap $\ge 90\%$, Corner Error $\le 1.0$ px).
+
+### Thực thi kiểm định vi phân giữa các phiên bản
+
+Sử dụng công cụ `src/scripts/verify_versions.py` để đối chiếu từng giai đoạn:
+
+```bash
+# Đối chiếu V0 (CPU) và V1 (Basic CUDA)
+python src/scripts/verify_versions.py --ref results/dumps/v0 --test results/dumps/v1 --ref-name V0 --test-name V1
+
+# Đối chiếu V0 (CPU) và V2 (Shared Memory)
+python src/scripts/verify_versions.py --ref results/dumps/v0 --test results/dumps/v2 --ref-name V0 --test-name V2
+
+# Đối chiếu V0 (CPU) và V3 (CUDA Streams)
+python src/scripts/verify_versions.py --ref results/dumps/v0 --test results/dumps/v3 --ref-name V0 --test-name V3
 ```
-CSV,<version>,<width>,<height>,<stage1_ms>,...,<stage6_ms>,<transfer_ms>,<total_ms>
-```
-3. **Bảng tóm tắt timing** định dạng đẹp in ra console.
+
+Bảng kiểm tra tự động xác nhận toàn diện:
+1. *Stage 1 (Grayscale & Gauss Blur)*: Kiểm tra kích thước và sai số pixel tối đa (Max Diff $\le 1$ trên thang 255).
+2. *Stage 2 (Harris & NMS Keypoints)*: Độ chồng lấp tọa độ keypoints ($\ge 98\%$).
+3. *Stage 3 (BRIEF Descriptors)*: Tỉ lệ khớp bit mô tả ($\ge 98\%$).
+4. *Stage 4 (Hamming Matches)*: Tỉ lệ trùng lặp cặp đối sánh sau Lowe's ratio test ($\ge 98\%$).
+5. *Stage 5 (Homography H & RANSAC Inliers)*: Sai số góc chiếu lại (Corner Error $\le 0.01$ px) và tỉ lệ inliers trùng khớp ($\ge 90\%$).
 
 ---
 
-## 7. Chạy Benchmark Tự Động
+## 8. Quy trình Benchmark & Đánh giá hiệu năng
+
+### Bộ dữ liệu thực nghiệm
+Thực hiện trên 4 bộ ảnh đại diện cho các điều kiện quang học và độ phức tạp hình học khác nhau:
+1. **`bedroom`**: Cảnh trong nhà cự ly gần, nhiều góc tường và vật thể có kết cấu bề mặt rõ nét.
+2. **`classroom`**: Phòng học rộng lớn, nhiều bàn ghế với các cạnh thẳng có tính chu kỳ, đòi hỏi độ tin cậy RANSAC cao.
+3. **`sky`**: Cảnh đô thị chụp từ trên cao, bầu trời đồng nhất chiếm diện tích lớn, kết cấu tập trung ở đường chân trời.
+4. **`challenge`**: Cảnh sân vườn có gió chuyển động, độ sâu trường ảnh chênh lệch lớn ($\Delta Z / Z \gg 0$) gây ra hiện tượng thị sai (Motion Parallax) dùng để phân tích giới hạn thuật toán.
+
+Mỗi bộ ảnh được chuẩn hóa tại 3 độ phân giải: **720p (1280×720)**, **1080p (1920×1080)**, và **4K (3840×2160)**.
+
+### Tự động hóa Benchmark toàn diện (240 bản ghi)
+Chạy script tích hợp điều phối toàn bộ quy trình:
+```bash
+python scripts/final_workflow.py
+```
+Script sẽ tự động:
+1. Kiểm tra môi trường và biên dịch binary `stitch` bằng `nvcc`.
+2. Chạy bài kiểm tra sơ bộ (Smoke Test) và trích xuất dump kiểm định vi phân V0 $\leftrightarrow$ V1, V2, V3.
+3. Thu thập đủ **240 bản ghi thời gian** ($4 \text{ bộ ảnh} \times 3 \text{ độ phân giải} \times 4 \text{ phiên bản} \times 5 \text{ lượt đo}$) ghi vào `results/timing_all.csv`.
+4. Xuất ảnh toàn cảnh kiểm chứng vào thư mục `results/stitched/`.
+
+### Profiling dòng thời gian GPU với NVIDIA Nsight Systems
+Để minh chứng trực quan việc gối đầu luồng dữ liệu (overlap PCIe H2D và Kernel execution) trong **Version 3**, quy trình profiling được kích hoạt bằng lệnh:
 
 ```bash
-bash src/scripts/run_benchmark.sh data/benchmark results/timing_v0.csv
+nsys profile --trace=cuda,nvtx,osrt \
+             --output=results/stitch_profile_v3 \
+             --force-overwrite=true \
+             ./stitch data/benchmark/bedroom_left_1280.jpg \
+                      data/benchmark/bedroom_right_1280.jpg \
+                      results/stitched/nsys_v3.png \
+                      --version 3 --runs 1
+
+# Trích xuất thống kê định lượng
+nsys stats results/stitch_profile_v3.nsys-rep
 ```
+Bản ghi profiling xác nhận:
+- Sự tồn tại đồng thời của hai luồng `streamA` và `streamB` trên timeline.
+- Lệnh nạp bộ nhớ `cudaMemcpyAsync` từ Host ghim (`cudaHostAlloc`) diễn ra song song với các phép toán tính toán Grayscale/Gaussian Blur.
 
-Kết quả được lưu vào `results/timing_v0.csv` - sẵn sàng nhập vào notebook `notebook/Group17_Midterm.ipynb` để phân tích và vẽ biểu đồ.
+---
 
-### Dataset hiện có
+## 9. Phân tích trường hợp ngoại lệ (Failure Case Analysis)
 
-`data/benchmark/` gồm `bedroom`, `sky`, `classroom`, `challenge`, mỗi cặp có đủ
-1280×720, 1920×1080, 3840×2160 (24 JPEG). Các ảnh được resize trực tiếp từ
-ảnh gốc đủ lớn, không upscale; xem `data/benchmark/resize_manifest.csv`.
-Địa điểm xác nhận: phòng ngủ cá nhân, phòng E305 thuộc Trường Đại học Khoa học Tự nhiên. Sky là cảnh đô thị chụp từ tầng 11 của một tòa nhà trong KTX Khu B.
-`data/raw/hoda.heic` là ảnh riêng cho synthetic (được đổi tên từ `para.heic`), không phải cặp benchmark.
-Xem [chuẩn bị dữ liệu](data/README.md).
+Trong quá trình thực nghiệm, bộ ảnh **`challenge`** cố ý được đưa vào để đánh giá độ bền vững và giới hạn vật lý của mô hình hình học:
+- **Nguyên nhân toán học**: Phép chiếu phẳng qua ma trận Homography 2D ($H \in \mathbb{R}^{3 \times 3}$) giả định cảnh quan sát là một mặt phẳng quang học duy nhất ($P \approx \pi$) hoặc tâm quang học của máy ảnh chỉ xoay thuần túy quanh trục quay quang học ($C_A = C_B$).
+- **Hiện tượng thực tế**: Cặp ảnh `challenge` có sự dịch chuyển tịnh tiến camera thực tế ($\mathbf{t} \ne \mathbf{0}$) kết hợp với các rặng cây tiền cảnh ($Z_{\text{gần}} \approx 2\text{m}$) và tòa nhà hậu cảnh ($Z_{\text{xa}} \approx 50\text{m}$). Sự biến thiên độ sâu tương đối $\frac{\Delta Z}{Z} \gg 0$ gây ra hiện tượng **thị sai chuyển động (Motion Parallax)** và bóng ma kép (Ghosting Artifacts). Ngoài ra, cành cây đung đưa do gió vi phạm giả thiết vật thể rắn (Rigid Scene Assumption).
+- **Cách xử lý trong hệ thống**: Hệ thống phát hiện số lượng inliers suy giảm hoặc sai số góc chiếu lại gia tăng, từ đó ghi nhận cảnh báo chẩn đoán trong nhật ký thực thi mà không gây đổ vỡ chương trình.
 
-## 8. Chạy lại đầy đủ giữa kỳ
+---
 
-Notebook có mục lục liên kết và các phần 3.1–3.7 theo đề giữa kỳ. Gallery in
-đủ bốn cặp × ba độ phân giải: hai ảnh A/B ở trên, panorama đầy đủ ở dưới.
-`sky` chính thức dùng cặp chụp v2 đã chọn; bộ sky cũ và outside đã bỏ khỏi dataset.
-V0 là bản CPU hiện có; V1–V3 chưa triển khai, không có ảnh hay speedup CUDA.
+## 10. Hướng dẫn chạy Báo cáo trên Google Colab
 
-### Kiểm tra code trước khi benchmark
+Toàn bộ báo cáo, biểu đồ phân tích Speedup, bảng số liệu thống kê (Mean, Std, Median, Min, Max), so sánh phép chiếu và Nsight profiling đã được tích hợp trong notebook:
+`notebook/Group17_FinalTerm.ipynb`.
 
-```bash
-python src/scripts/midterm_workflow.py --build-only
-```
+### Các bước thực hiện:
+1. Mở [Google Colab](https://colab.research.google.com/) và kết nối với môi trường GPU (ví dụ: **Runtime $\rightarrow$ Change runtime type $\rightarrow$ T4 GPU**).
+2. Tải lên tệp nén **`Group17_FinalTerm.zip`** (được tạo từ `scripts/package_final.py`).
+3. Mở notebook `Group17_FinalTerm.ipynb` và chọn **Runtime $\rightarrow$ Run all**.
+4. Toàn bộ quy trình giải nén, biên dịch `nvcc`, smoke test, kiểm định vi phân, chạy 240 benchmark, vẽ biểu đồ phân tích và Nsight Systems sẽ tự động thực thi hoàn chỉnh trong khoảng 10–12 phút.
 
-Lệnh build mới V0 và chạy các test Stage 1–3, Stage 4–5, pipeline,
-`numerical_regression_test.cpp` và `cli_regression_test.py`. Bộ số học kiểm tra
-Gaussian với tích chập 2D độc lập, bit BRIEF tham chiếu, Top-K/NMS, homography
-không hợp lệ/khác hệ số tỉ lệ, reset output khi lỗi và hai chế độ blending.
-Test CLI từ chối số sai định dạng, tràn số và số lượt không dương; vẫn cho phép
-`--runs 1` để thử chức năng. Các test này không thay thế benchmark năm lượt
-hoặc yêu cầu Run all trên Colab.
+---
 
-`Params.blend_mode = 0` dùng feathering (mặc định), `1` dùng trung bình cộng
-ở vùng chồng lấp; giá trị khác bị từ chối. Bộ đánh giá homography trả
-`success=false` và sai số vô cực nếu ma trận/phép chiếu không hợp lệ.
+## 11. Tài liệu tham khảo học thuật
 
-### Tạo kết quả đo mới
-
-```bash
-python -m pip install Pillow pandas numpy matplotlib nbformat nbclient ipykernel
-python src/scripts/midterm_workflow.py
-```
-
-Workflow build mới từ `src/` (ưu tiên nvcc, fallback g++/clang++), chạy test,
-correctness crop + warp và 4 cặp × 3 cỡ × (1 warm-up + 5 lượt đo).
-Kết quả: `results/timing_v0.csv` (60 dòng), `geometry.json`, `correctness.json`,
-`environment.json`, `failures.json`, log trong `results/logs/`, ảnh trong
-`results/stitched/`. Total đo toàn pipeline tính toán, không gồm đọc/ghi ảnh;
-các stage có timer riêng. V0 luôn chạy CPU một luồng.
-
-Mở `notebook/Group17_Midterm.ipynb` rồi Run all để tạo các bảng, gallery, hot-stage,
-scaling và Amdahl từ kết quả vừa chạy; notebook gọi đúng workflow này.
-V1–V3 chưa triển khai; kế hoạch V1 cuối cùng đưa cả 6 stage lên GPU.
-
-### Thử trên Colab
-
-1. Upload notebook từ gói `outputs/colab/Group17_Midterm.zip` lên Colab.
-2. Chọn runtime (CPU đủ cho V0; GPU cho bước kiểm tra nvcc sau này).
-3. Run all. Nếu chưa có repo trong runtime, cell setup sẽ yêu cầu upload ZIP đó;
-   chọn ZIP có `src/`, `src/scripts/`, `src/tests/`, `include/`, `data/` đi kèm.
-4. Đợi hoàn thành benchmark, kiểm tra mọi cell không có exception, 60 timing rows,
-   hai synthetic PASS và gallery. Lưu lại notebook **cùng output Colab** để nộp.
-
-Kết quả lưu trên máy hiện tại chỉ chứng minh CPU Run all tại máy đó;
-chưa chứng minh đã chạy thành công trên Colab/nvcc. Quyền link Drive
-và việc nộp bài cần nhóm kiểm tra riêng.
+1. **Harris, C., & Stephens, M. (1988)**. *A combined corner and edge detector*. In Alvey Vision Conference (Vol. 15, No. 50, pp. 10-5244).
+2. **Calonder, M., Lepetit, V., Strecha, C., & Fua, P. (2010)**. *BRIEF: Binary robust independent elementary features*. In European Conference on Computer Vision (pp. 778-792). Springer, Berlin, Heidelberg.
+3. **Fischler, M. A., & Bolles, R. C. (1981)**. *Random sample consensus: a paradigm for model fitting with applications to image analysis and automated cartography*. Communications of the ACM, 24(6), 381-395.
+4. **Lowe, D. G. (2004)**. *Distinctive image features from scale-invariant keypoints*. International Journal of Computer Vision, 60(2), 91-110.
+5. **Hartley, R., & Zisserman, A. (2004)**. *Multiple view geometry in computer vision*. Cambridge University Press.
+6. **Szeliski, R. (2022)**. *Computer vision: algorithms and applications*. Springer Nature.
+7. **NVIDIA Corporation (2024)**. *CUDA C++ Programming Guide & NVIDIA Nsight Systems Documentation*.

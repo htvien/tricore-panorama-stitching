@@ -17,6 +17,12 @@
 #include <intrin.h>
 #endif
 
+#if defined(__CUDACC__) || defined(__CUDA_ARCH__)
+#define TRICORE_HD __host__ __device__
+#else
+#define TRICORE_HD
+#endif
+
 namespace tricore {
 
 // 1. Cấu trúc biểu diễn hình ảnh
@@ -71,8 +77,8 @@ struct Keypoint {
     float response = 0.0f;
     float angle = 0.0f; // Đơn vị radian hoặc độ (tùy chọn nhằm đảm bảo tính bất biến với phép quay)
 
-    Keypoint() = default;
-    Keypoint(float px, float py, float resp = 0.0f, float ang = 0.0f)
+    TRICORE_HD Keypoint() : x(0.0f), y(0.0f), response(0.0f), angle(0.0f) {}
+    TRICORE_HD Keypoint(float px, float py, float resp = 0.0f, float ang = 0.0f)
         : x(px), y(py), response(resp), angle(ang) {}
 };
 
@@ -86,33 +92,43 @@ struct Descriptor {
         uint8_t  bytes[32];
     };
 
-    Descriptor() {
+    TRICORE_HD Descriptor() {
         words[0] = 0;
         words[1] = 0;
         words[2] = 0;
         words[3] = 0;
     }
 
-    void clear() {
-        words[0] = words[1] = words[2] = words[3] = 0;
+    TRICORE_HD void clear() {
+        words[0] = 0;
+        words[1] = 0;
+        words[2] = 0;
+        words[3] = 0;
     }
 };
 
 /**
  * @brief Tính khoảng cách Hamming (số bit khác biệt) giữa hai vector mô tả 256-bit.
  */
-inline int hamming_distance(const Descriptor& a, const Descriptor& b) {
+TRICORE_HD inline int hamming_distance(const Descriptor& a, const Descriptor& b) {
+#if defined(__CUDA_ARCH__)
+    return __popcll(a.words[0] ^ b.words[0]) +
+           __popcll(a.words[1] ^ b.words[1]) +
+           __popcll(a.words[2] ^ b.words[2]) +
+           __popcll(a.words[3] ^ b.words[3]);
+#elif defined(_MSC_VER)
     int dist = 0;
-#if defined(_MSC_VER)
     for (int i = 0; i < 4; ++i) {
         dist += static_cast<int>(__popcnt64(a.words[i] ^ b.words[i]));
     }
+    return dist;
 #else
+    int dist = 0;
     for (int i = 0; i < 4; ++i) {
         dist += __builtin_popcountll(a.words[i] ^ b.words[i]);
     }
-#endif
     return dist;
+#endif
 }
 
 // 3. Cặp điểm tương đồng (Feature Match)
@@ -125,8 +141,8 @@ struct Match {
     int idxB = -1;
     float distance = 0.0f;
 
-    Match() = default;
-    Match(int a, int b, float dist) : idxA(a), idxB(b), distance(dist) {}
+    TRICORE_HD Match() : idxA(-1), idxB(-1), distance(0.0f) {}
+    TRICORE_HD Match(int a, int b, float dist) : idxA(a), idxB(b), distance(dist) {}
 };
 
 // 4. Ma trận biến đổi xạ ảnh 3x3 (Homography)
@@ -241,6 +257,9 @@ struct Params {
 
     // Giai đoạn 6: Biến đổi ngược & Hòa trộn ảnh
     int   blend_mode = 0; // 0 = hòa trộn tuyến tính (feathering), 1 = lấy trung bình cộng
+
+    // Tùy chọn kiểm định tính nhất quán (Differential Verification Dump)
+    std::string dump_dir = ""; // Thư mục xuất hiện vật kiểm thử; rỗng = tắt
 };
 
 // 6. Thống kê thời gian từng giai đoạn (tính bằng mili-giây)
@@ -254,6 +273,29 @@ struct StageTimes {
     double stage6_warp_blend_ms = 0.0;
     double transfer_ms          = 0.0; // Thời gian sao chép dữ liệu Host <-> Device (luôn bằng 0.0 với V0)
     double total_ms             = 0.0; // Tổng thời gian tính toán thực tế của các giai đoạn
+    // Các trường mở rộng cho GPU (bảo đảm thứ tự cột CSV theo kế hoạch Mục 2.2)
+    double h2d_ms               = 0.0;
+    double d2h_ms               = 0.0;
+    double kernel_total_ms      = 0.0;
+    std::string gpu_name        = "CPU";
 };
+
+// 7. Cấu trúc và hàm tiện ích trọng số Gauss & Mẫu nhị phân BRIEF (Hoàn toàn độc lập Translation Unit)
+
+struct GaussWeights5 {
+    float w[5];
+};
+
+inline GaussWeights5 compute_gauss_weights(float blur_sigma) {
+    GaussWeights5 gw;
+    float sum = 0.0f;
+    for (int i = -2; i <= 2; ++i) {
+        float weight = std::exp(-(static_cast<float>(i * i)) / (2.0f * blur_sigma * blur_sigma));
+        gw.w[i + 2] = weight;
+        sum += weight;
+    }
+    for (int i = 0; i < 5; ++i) gw.w[i] /= sum;
+    return gw;
+}
 
 } // namespace tricore

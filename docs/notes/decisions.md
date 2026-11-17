@@ -1,0 +1,20 @@
+# NHẬT KÝ QUYẾT ĐỊNH THIẾT KẾ (DESIGN DECISIONS) — CSC14120 NHÓM 17
+
+> Tài liệu ghi nhận các quyết định kỹ thuật quan trọng của nhóm trong quá trình chuyển dịch từ V0 (CPU tuần tự) sang V1, V2, V3 (CUDA tối ưu hóa). Mọi quyết định đều có ngày tháng, người đề xuất/thực hiện, lý do kỹ thuật và đối chiếu với quy tắc của môn học.
+
+---
+
+## 1. Danh sách quyết định
+
+### QĐ-01 (17/11/2026): Ban hành Hợp đồng bất biến V0 (`docs/notes/v0-contract.md`)
+- **Bối cảnh:** Nhóm cần triển khai V1 (CUDA cơ bản) và đảm bảo tính nhất quán (parity) theo tiêu chuẩn Tier A với V0 CPU. Bất kỳ sai lệch nào về quy ước số học (thứ tự cộng, làm tròn, tie-break) đều khiến V1 không thể pass bài kiểm tra hồi quy.
+- **Quyết định:**
+  - Khóa toàn bộ định dạng buffer: ảnh xám và ảnh mờ lưu `uint8_t` (giá trị $[0, 255]$), intermediate tensor lưu `float`.
+  - Giữ nguyên công thức Sobel và thứ tự cộng của V0 CPU.
+  - Khóa quy tắc Tie-break Top-K Harris: ưu tiên `response` giảm dần $\to$ `y` tăng dần $\to$ `x` tăng dần. Trên GPU sẽ dùng khóa 64-bit `(sortable(response) << 32) | (0xFFFFFFFF - idx)`.
+  - Khóa quy tắc Hamming: khi hai đặc trưng cùng khoảng cách, ưu tiên chỉ số nhỏ hơn xuất hiện trước.
+  - BRIEF offsets: Khởi tạo trên Host bằng seed LCG `0x13579BDFu` cố định rồi nạp lên `__constant__` trên GPU.
+  - Build V1 với `--fmad=false` để ngăn trình biên dịch nvcc tự động gộp lệnh FMA làm lệch bit so với CPU x86-64.
+- **Tác động:** Đảm bảo V1 đạt Tier A/Tier B parity với V0 mà không thay đổi bất kỳ tham số thuật toán nào.
+
+---

@@ -9,11 +9,18 @@
 #include <cstdlib>
 #include <iostream>
 
+#ifndef TRICORE_CUDA_AVAILABLE
 #if defined(__CUDACC__) || (defined(__has_include) && __has_include(<cuda_runtime.h>))
 #define TRICORE_CUDA_AVAILABLE 1
-#include <cuda_runtime.h>
 #else
 #define TRICORE_CUDA_AVAILABLE 0
+#endif
+#endif
+
+#if TRICORE_CUDA_AVAILABLE
+#include <cuda_runtime.h>
+#else
+typedef void* cudaStream_t;
 #endif
 
 // 1. Macro kiểm tra lỗi CUDA
@@ -109,5 +116,23 @@ inline void print_gpu_info() {
     std::cout << "[GPU Info] Môi trường máy chủ được biên dịch mà không kích hoạt CUDA SDK.\n";
 #endif
 }
+
+// 4. Khởi tạo mẫu BRIEF đồng bộ (LCG seed 0x13579BDFu)
+
+#if TRICORE_CUDA_AVAILABLE
+inline std::vector<int2> generate_brief_pattern(int patch_size) {
+    std::vector<int2> pattern(512);
+    const int radius = std::max(1, patch_size / 2);
+    uint32_t state = 0x13579BDFu;
+    const int span = 2 * radius + 1;
+    for (int i = 0; i < 512; ++i) {
+        state = state * 1664525u + 1013904223u;
+        pattern[i].x = static_cast<int>(state % static_cast<uint32_t>(span)) - radius;
+        state = state * 1664525u + 1013904223u;
+        pattern[i].y = static_cast<int>(state % static_cast<uint32_t>(span)) - radius;
+    }
+    return pattern;
+}
+#endif
 
 } // namespace tricore

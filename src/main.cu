@@ -18,8 +18,10 @@
 #include "common.h"
 #include "versions.h"
 #include "cuda_utils.cuh"
+#include "gpu_timer.cuh"
 #include "eval_homography.h"
 #include "v0_stages.h"
+#include "verify_dump.h"
 
 // Thư viện STB phục vụ đọc/ghi tập tin ảnh từ đĩa (tách biệt khỏi thời gian benchmark)
 #include "stb_image.h"
@@ -48,11 +50,28 @@ struct VersionInfo {
     bool implemented;
 };
 
+#if !TRICORE_CUDA_AVAILABLE
+namespace tricore {
+bool run_v1(const Image&, const Image&, Image&, const Params&, StageTimes&) {
+    std::cerr << "[Error] Phiên bản V1 yêu cầu biên dịch với CUDA (nvcc).\n";
+    return false;
+}
+bool run_v2(const Image&, const Image&, Image&, const Params&, StageTimes&) {
+    std::cerr << "[Error] Phiên bản V2 yêu cầu biên dịch với CUDA (nvcc).\n";
+    return false;
+}
+bool run_v3(const Image&, const Image&, Image&, const Params&, StageTimes&) {
+    std::cerr << "[Error] Phiên bản V3 yêu cầu biên dịch với CUDA (nvcc).\n";
+    return false;
+}
+} // namespace tricore
+#endif
+
 static const VersionInfo kVersionRegistry[] = {
     {0, "V0", "Pure Sequential CPU baseline (single-threaded)", run_v0, true},
-    {1, "V1", "Basic CUDA global memory implementation",        run_v1, false},
-    {2, "V2", "Shared memory & coalesced access CUDA",          run_v2, false},
-    {3, "V3", "Streams, async concurrency & intrinsics",        run_v3, false}
+    {1, "V1", "Basic CUDA global memory implementation",        run_v1, true},
+    {2, "V2", "Shared memory & coalesced access CUDA",          run_v2, true},
+    {3, "V3", "Streams, async concurrency & pinned memory",     run_v3, true}
 };
 
 static const int kNumVersions = sizeof(kVersionRegistry) / sizeof(kVersionRegistry[0]);
@@ -132,6 +151,7 @@ static void print_usage(const char* prog) {
     std::cout << "  --runs <N>     Number of timed benchmark repetitions (default: 5)\n";
     std::cout << "  --projection <planar|cylindrical>  Output surface (default: planar)\n";
     std::cout << "  --focal-px <F> Positive focal length in input pixels; cylindrical only (default: A width)\n";
+    std::cout << "  --dump <DIR>   Export intermediate stage artifacts for verification (outside timing)\n";
 }
 
 // Bộ xử lý chế độ đánh giá sai số Homography trên ảnh tổng hợp
@@ -295,6 +315,8 @@ int main(int argc, char** argv) {
                 return EXIT_FAILURE;
             }
             focal_given = true;
+        } else if (arg == "--dump" && i + 1 < argc) {
+            params.dump_dir = argv[++i];
         } else {
             std::cerr << "[Error] Unrecognized or incomplete argument: " << arg << "\n";
             print_usage(argv[0]);
@@ -324,6 +346,10 @@ int main(int argc, char** argv) {
                   << ver_info->description << ") is NOT IMPLEMENTED yet.\n";
         std::cerr << "Please select an active version (e.g., --version 0 for Sequential CPU).\n";
         return EXIT_FAILURE;
+    }
+
+    if (target_version > 0) {
+        print_gpu_info();
     }
 
     // 1. Nạp ảnh từ đĩa (thao tác I/O này được tách riêng, không tính vào benchmark)
@@ -361,8 +387,20 @@ int main(int argc, char** argv) {
             return EXIT_FAILURE;
         }
 
+        if (run_times[r].kernel_total_ms == 0.0) {
+            run_times[r].kernel_total_ms = run_times[r].stage1_gray_blur_ms +
+                                          run_times[r].stage2_keypoint_ms +
+                                          run_times[r].stage3_descriptor_ms +
+                                          run_times[r].stage4_matching_ms +
+                                          run_times[r].stage5_homography_ms +
+                                          run_times[r].stage6_warp_blend_ms;
+        }
+        if (run_times[r].gpu_name.empty() || run_times[r].gpu_name == "CPU") {
+            run_times[r].gpu_name = (target_version == 0) ? "CPU" : get_current_gpu_name();
+        }
+
         // Xuất dòng dữ liệu CSV định dạng máy có thể phân tích được cho lượt chạy này:
-        // CSV, phiên bản, chiều rộng, chiều cao, thời gian từng stage (1-6), transfer_ms, total_ms
+        // CSV, phiên bản, chiều rộng, chiều cao, thời gian từng stage (1-6), transfer_ms, total_ms, h2d_ms, d2h_ms, kernel_total_ms, gpu_name
         std::cout << "CSV,"
                   << target_version << ","
                   << imgA.width << ","
@@ -375,7 +413,11 @@ int main(int argc, char** argv) {
                   << run_times[r].stage5_homography_ms << ","
                   << run_times[r].stage6_warp_blend_ms << ","
                   << run_times[r].transfer_ms << ","
-                  << run_times[r].total_ms << "\n";
+                  << run_times[r].total_ms << ","
+                  << run_times[r].h2d_ms << ","
+                  << run_times[r].d2h_ms << ","
+                  << run_times[r].kernel_total_ms << ","
+                  << run_times[r].gpu_name << "\n";
     }
 
     // 4. Thống kê kết quả đo (Trung bình, Nhỏ nhất, Lớn nhất)

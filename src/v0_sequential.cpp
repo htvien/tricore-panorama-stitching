@@ -5,6 +5,7 @@
 
 #include "versions.h"
 #include "v0_stages.h"
+#include "verify_dump.h"
 #include <chrono>
 #include <iostream>
 
@@ -91,23 +92,13 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
     for (double value : H.h) std::cout << " " << value;
     std::cout << "\n";
 
+    // Xuất các hiện vật trung gian phục vụ verify ngoài vùng đo thời gian
+    if (!params.dump_dir.empty()) {
+        dump_pipeline_artifacts(params.dump_dir, "V0", grayA, grayB, blurA, blurB,
+                                kptsA, kptsB, descA, descB, matches, H, inliers, out);
+    }
+
     return true;
-}
-
-// Khung hàm giữ chỗ cho các mốc phát triển CUDA tiếp theo (Đồ án cuối kỳ)
-bool run_v1(const Image&, const Image&, Image&, const Params&, StageTimes&) {
-    // TODO: Nhóm 17 Đồ án cuối kỳ - Triển khai CUDA cơ bản
-    return false;
-}
-
-bool run_v2(const Image&, const Image&, Image&, const Params&, StageTimes&) {
-    // TODO: Nhóm 17 Đồ án cuối kỳ - Tối ưu bộ nhớ chia sẻ (shared memory) & truy cập bộ nhớ kết hợp
-    return false;
-}
-
-bool run_v3(const Image&, const Image&, Image&, const Params&, StageTimes&) {
-    // TODO: Nhóm 17 Đồ án cuối kỳ - Luồng streams, tính toán đồng thời, chỉ thị nội tại Warp/Tensor
-    return false;
 }
 
 } // namespace tricore

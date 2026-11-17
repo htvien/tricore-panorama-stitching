@@ -22,7 +22,7 @@ def main():
                 result = subprocess.run(args,cwd=root,capture_output=True,text=True,timeout=30)
                 assert result.returncode!=0 and message in result.stderr, (args,result.stdout,result.stderr)
                 assert not output.exists(), 'Invalid CLI must not create an image'
-        for flags in [['--version'], ['--version','0','--runs'], ['--version','1']]:
+        for flags in [['--version'], ['--version','0','--runs'], ['--version','99']]:
             result=subprocess.run(base+flags,cwd=root,capture_output=True,text=True,timeout=30)
             assert result.returncode!=0 and not output.exists()
         result=subprocess.run(base+['--version','0','--runs','1'],cwd=root,
