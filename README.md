@@ -1,6 +1,7 @@
 # TriCore Panorama Stitching
 **Môn học: Lập trình song song (CSC14120)**  
-**Đồ án cuối kỳ — Nhóm 17 (TriCore)**
+**Đồ án cuối kỳ — Nhóm 17 (TriCore)**  
+**Video thuyết trình (YouTube Unlisted):** *(Cập nhật link YouTube Unlisted tại đây trước khi nộp)*
 
 ---
 
