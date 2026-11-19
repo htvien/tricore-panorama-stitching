@@ -81,26 +81,15 @@ def package():
         assert 'src/v3_pipeline.cu' in namelist
         assert 'Makefile' in namelist
 
-    # Tạo bản sao ở thư mục gốc: Group17_FinalTerm.zip và FinalTerm.zip
+    # Tạo bản sao ở thư mục gốc: Group17_FinalTerm.zip
     root_zip = ROOT / 'Group17_FinalTerm.zip'
     with open(zip_path, 'rb') as f_in, open(root_zip, 'wb') as f_out:
-        f_out.write(f_in.read())
-
-    # Tạo thêm bản sao FinalTerm.zip ở thư mục gốc và out_dir
-    finalterm_root = ROOT / 'FinalTerm.zip'
-    with open(zip_path, 'rb') as f_in, open(finalterm_root, 'wb') as f_out:
-        f_out.write(f_in.read())
-
-    finalterm_out = out_dir / 'FinalTerm.zip'
-    with open(zip_path, 'rb') as f_in, open(finalterm_out, 'wb') as f_out:
         f_out.write(f_in.read())
 
     size_mb = zip_path.stat().st_size / (1024 * 1024)
     print(f"[THÀNH CÔNG] Đã tạo gói nén hoàn chỉnh ({size_mb:.2f} MiB):")
     print(f"  1. {root_zip}")
-    print(f"  2. {finalterm_root}")
-    print(f"  3. {zip_path}")
-    print(f"  4. {finalterm_out}")
+    print(f"  2. {zip_path}")
     return zip_path
 
 

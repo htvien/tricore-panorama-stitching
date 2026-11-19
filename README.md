@@ -57,7 +57,7 @@ tricore-panorama-stitching/
 │   └── tests/                            # Các bài kiểm thử đơn vị C++ và kiểm thử hồi quy CLI
 ├── include/                              # Thư viện header-only bên thứ ba (stb_image.h, stb_image_write.h)
 ├── notebook/
-│   ├── Group17_FinalTerm.ipynb           # BÁO CÁO THỰC NGHIỆM CHÍNH (24 cells hoàn chỉnh trên GPU Colab)
+│   ├── Group17_FinalTerm.ipynb           # BÁO CÁO THỰC NGHIỆM CHÍNH (25 cells hoàn chỉnh trên GPU Colab)
 │   └── Group17_Midterm.ipynb             # Báo cáo giữa kỳ (lưu trữ đối chiếu)
 ├── scripts/                              # Kịch bản Python điều phối quy trình tự động
 │   ├── final_workflow.py                 # Quy trình tổng thể: build, smoke test, verify và benchmark 240 records
@@ -256,7 +256,7 @@ nsys stats results/stitch_profile_v3.nsys-rep
 ```
 Bản ghi profiling xác nhận:
 - Sự tồn tại đồng thời của hai luồng `streamA` và `streamB` trên timeline.
-- Lệnh nạp bộ nhớ `cudaMemcpyAsync` từ Host ghim (`cudaHostAlloc`) diễn ra song song với các phép toán tính toán Grayscale/Gaussian Blur.
+- Lệnh nạp bộ nhớ `cudaMemcpyAsync` từ vùng nhớ khóa trang (`cudaHostRegister`) diễn ra đồng thời trên 2 streams cùng các phép toán Grayscale/Gaussian Blur.
 
 ---
 
