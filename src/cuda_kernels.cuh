@@ -1,27 +1,31 @@
-﻿// File: cuda_kernels.cuh
+// File: cuda_kernels.cuh
 // Tác giả: Nhóm 17 - TriCore (Huỳnh Trọng Viên, Cao Quốc Tuấn, Nguyễn Kim Quốc)
 // Tham khảo: NVIDIA CUDA C Programming Guide (Internal Linkage Kernels)
-// Mục đích: Định nghĩa toàn bộ các kernel CUDA (V1, V2) dùng chung với internal linkage (static __global__)
-//           dùng internal linkage (static __global__) cho các bản V1, V2, V3
+// Mục đích: Định nghĩa toàn bộ các kernel CUDA (V1, V2, V3) dùng chung với internal linkage (static __global__)
+//           giúp tránh lỗi liên kết extern và bảo đảm tương thích tối đa trên mọi phiên bản nvcc
 
 #pragma once
 
 #include "common.h"
 #include "cuda_utils.cuh"
-#include <array>
+#include "v0_stages.h"
 #include <random>
 
 #if TRICORE_CUDA_AVAILABLE
 
 namespace tricore {
 
+// -----------------------------------------------------------------------------
 // Quản lý hằng số độc lập Translation Unit (Tránh xung đột Fatbinary trên CUDA)
+// -----------------------------------------------------------------------------
 
 inline void upload_cuda_constants(float /*blur_sigma*/, int /*patch_size*/) {
     // Giữ hàm này để tương thích ngược API mà không phụ thuộc static constant memory
 }
 
+// -----------------------------------------------------------------------------
 // Hàm tiện ích trên thiết bị (Device Helpers)
+// -----------------------------------------------------------------------------
 
 __device__ inline uint8_t clamp_u8_dev(float val) {
     val = fmaxf(0.0f, fminf(255.0f, val));
@@ -39,7 +43,9 @@ __device__ inline uint64_t make_topk_key(float response, int x, int y, int width
     return (static_cast<uint64_t>(s) << 32) | static_cast<uint64_t>(0xFFFFFFFFu - idx);
 }
 
-// Stage 1: Grayscale & Gaussian Blur (V1)
+// -----------------------------------------------------------------------------
+// GIAI ĐOẠN 1: Grayscale & Gaussian Blur (Global Memory - V1)
+// -----------------------------------------------------------------------------
 
 static __global__ void to_gray_kernel(const uint8_t* __restrict__ src, uint8_t* __restrict__ dst,
                                       int width, int height, int channels) {
@@ -88,7 +94,9 @@ static __global__ void gaussian_blur_vert_kernel(const float* __restrict__ src, 
     dst[y * width + x] = clamp_u8_dev(sum);
 }
 
-// Stage 2: Sobel + Harris + NMS (V1)
+// -----------------------------------------------------------------------------
+// GIAI ĐOẠN 2: Sobel + Tensor + Harris + NMS (Global Memory - V1)
+// -----------------------------------------------------------------------------
 
 static __global__ void sobel_tensor_kernel(const uint8_t* __restrict__ gray,
                                            float* __restrict__ sxx, float* __restrict__ syy, float* __restrict__ sxy,
@@ -176,19 +184,19 @@ static __global__ void nms_and_compact_kernel(const float* __restrict__ response
                                               uint64_t* __restrict__ keys,
                                               Keypoint* __restrict__ cands,
                                               int* __restrict__ cand_count,
-                                              int width, int height, float threshold, int max_candidates) {
+                                              int width, int height, float threshold,
+                                              int max_candidates, int nms_radius, int margin) {
     int x = blockIdx.x * blockDim.x + threadIdx.x;
     int y = blockIdx.y * blockDim.y + threadIdx.y;
 
-    const int margin = 15;
     if (x < margin || x >= width - margin || y < margin || y >= height - margin) return;
 
     float curr = response[y * width + x];
     if (curr <= threshold) return;
 
     bool is_max = true;
-    for (int dy = -2; dy <= 2 && is_max; ++dy) {
-        for (int dx = -2; dx <= 2; ++dx) {
+    for (int dy = -nms_radius; dy <= nms_radius && is_max; ++dy) {
+        for (int dx = -nms_radius; dx <= nms_radius; ++dx) {
             if (dx == 0 && dy == 0) continue;
             float nbr = response[(y + dy) * width + (x + dx)];
             if (nbr > curr) {
@@ -212,13 +220,15 @@ static __global__ void nms_and_compact_kernel(const float* __restrict__ response
     }
 }
 
-// Stage 3: BRIEF-256
+// -----------------------------------------------------------------------------
+// GIAI ĐOẠN 3: Vector mô tả BRIEF-256 (V1)
+// -----------------------------------------------------------------------------
 
 static __global__ void brief_descriptor_kernel(const uint8_t* __restrict__ blur,
                                                const Keypoint* __restrict__ kpts,
                                                Descriptor* __restrict__ desc,
                                                int num_kpts, int width, int height,
-                                               const int2* __restrict__ pattern) {
+                                               const int2* __restrict__ pattern, int bit_count) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= num_kpts) return;
 
@@ -232,7 +242,7 @@ static __global__ void brief_descriptor_kernel(const uint8_t* __restrict__ blur,
     d.words[2] = 0;
     d.words[3] = 0;
 
-    for (int bit = 0; bit < 256; ++bit) {
+    for (int bit = 0; bit < bit_count; ++bit) {
         int2 p1 = pattern[2 * bit];
         int2 p2 = pattern[2 * bit + 1];
 
@@ -248,7 +258,9 @@ static __global__ void brief_descriptor_kernel(const uint8_t* __restrict__ blur,
     desc[idx] = d;
 }
 
-// Stage 4: Hamming matching & cross-check
+// -----------------------------------------------------------------------------
+// GIAI ĐOẠN 4: So khớp Hamming & Lowe's Ratio (V1: Global Memory)
+// -----------------------------------------------------------------------------
 
 static __global__ void match_hamming_kernel(const Descriptor* __restrict__ descA, int numA,
                                             const Descriptor* __restrict__ descB, int numB,
@@ -313,86 +325,48 @@ static __global__ void match_reverse_best_kernel(const Descriptor* __restrict__ 
     reverse_best_B[j] = best_i;
 }
 
-static __global__ void filter_crosscheck_kernel(const int* __restrict__ best_idx_A,
-                                                const int* __restrict__ best_dist_A,
-                                                const int* __restrict__ reverse_best_B,
-                                                int numA, bool cross_check,
-                                                Match* __restrict__ out_matches,
-                                                int* __restrict__ out_count) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= numA) return;
-    int bj = best_idx_A[i];
-    if (bj >= 0 && (!cross_check || reverse_best_B[bj] == i)) {
-        int slot = atomicAdd(out_count, 1);
-        out_matches[slot] = Match(i, bj, static_cast<float>(best_dist_A[i]));
-    }
-}
+// -----------------------------------------------------------------------------
+// GIAI ĐOẠN 5: Ước lượng Homography RANSAC trên GPU (Khớp tuyệt đối V0 CPU)
+// Tham khảo: Hartley & Zisserman (2004), Normalized 4-Point DLT + Jacobi 9x9
+// -----------------------------------------------------------------------------
 
-// Stage 5: RANSAC & Normalized 4-point DLT
-
-__device__ inline bool invert_3x3_dev(const double h[9], double inv[9]) {
-    double scale = 0.0;
-    for (int i = 0; i < 9; ++i) {
-        if (!isfinite(h[i])) return false;
-        scale = fmax(scale, fabs(h[i]));
-    }
-    if (scale == 0.0) return false;
-    double a[9], co[9];
-    for (int i = 0; i < 9; ++i) a[i] = h[i] / scale;
-    co[0] = a[4] * a[8] - a[5] * a[7]; co[1] = a[2] * a[7] - a[1] * a[8];
-    co[2] = a[1] * a[5] - a[2] * a[4]; co[3] = a[5] * a[6] - a[3] * a[8];
-    co[4] = a[0] * a[8] - a[2] * a[6]; co[5] = a[2] * a[3] - a[0] * a[5];
-    co[6] = a[3] * a[7] - a[4] * a[6]; co[7] = a[1] * a[6] - a[0] * a[7];
-    co[8] = a[0] * a[4] - a[1] * a[3];
-    double det = a[0] * co[0] + a[1] * co[3] + a[2] * co[6];
-    double bound = fabs(a[0] * a[4] * a[8]) + fabs(a[0] * a[5] * a[7])
-                 + fabs(a[1] * a[3] * a[8]) + fabs(a[1] * a[5] * a[6])
-                 + fabs(a[2] * a[3] * a[7]) + fabs(a[2] * a[4] * a[6]);
-    if (!isfinite(det) || bound == 0.0 || fabs(det) <= 1e-12 * bound) return false;
-    for (int i = 0; i < 9; ++i) {
-        inv[i] = (co[i] / det) / scale;
-        if (!isfinite(inv[i])) return false;
-    }
-    return true;
-}
-
-__device__ inline void mul_3x3_dev(const double a[9], const double b[9], double out[9]) {
-    for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 3; ++c) {
-            double s = 0.0;
-            for (int k = 0; k < 3; ++k) s += a[3 * r + k] * b[3 * k + c];
-            out[3 * r + c] = s;
-        }
-    }
-}
-
-__device__ inline bool normalize_4pt_dev(const Keypoint pts[4], double nx[4], double ny[4], double T[9]) {
+__device__ inline bool normalize_4pt_dev(const double px[4], const double py[4],
+                                         double nx[4], double ny[4], double T[9]) {
     double cx = 0.0, cy = 0.0;
     for (int i = 0; i < 4; ++i) {
-        if (!isfinite(pts[i].x) || !isfinite(pts[i].y)) return false;
-        cx += pts[i].x; cy += pts[i].y;
+        if (!isfinite(px[i]) || !isfinite(py[i])) return false;
+        cx += px[i];
+        cy += py[i];
     }
-    cx *= 0.25; cy *= 0.25;
+    cx *= 0.25;
+    cy *= 0.25;
+
     double dist = 0.0;
-    for (int i = 0; i < 4; ++i) dist += hypot(pts[i].x - cx, pts[i].y - cy);
+    for (int i = 0; i < 4; ++i) {
+        dist += hypot(px[i] - cx, py[i] - cy);
+    }
     dist *= 0.25;
     if (dist < 1e-12 || !isfinite(dist)) return false;
-    double s = 1.4142135623730950488 / dist;
-    T[0] = s;   T[1] = 0.0; T[2] = -s * cx;
-    T[3] = 0.0; T[4] = s;   T[5] = -s * cy;
-    T[6] = 0.0; T[7] = 0.0; T[8] = 1.0;
+
+    double s = 1.4142135623730950488 / dist; // sqrt(2.0) / dist
+    for (int i = 0; i < 9; ++i) T[i] = 0.0;
+    T[0] = s; T[4] = s; T[8] = 1.0;
+    T[2] = -s * cx;
+    T[5] = -s * cy;
+
     for (int i = 0; i < 4; ++i) {
-        nx[i] = s * (pts[i].x - cx);
-        ny[i] = s * (pts[i].y - cy);
+        nx[i] = s * (px[i] - cx);
+        ny[i] = s * (py[i] - cy);
     }
     return true;
 }
 
-__device__ inline bool general_pos_4pt_dev(const double x[4], const double y[4]) {
+__device__ inline bool general_position_4pt_dev(const double px[4], const double py[4]) {
     for (int i = 0; i < 4; ++i) {
         for (int j = i + 1; j < 4; ++j) {
             for (int k = j + 1; k < 4; ++k) {
-                double area = (x[j] - x[i]) * (y[k] - y[i]) - (y[j] - y[i]) * (x[k] - x[i]);
+                double area = (px[j] - px[i]) * (py[k] - py[i]) -
+                              (py[j] - py[i]) * (px[k] - px[i]);
                 if (fabs(area) < 1e-6) return false;
             }
         }
@@ -400,186 +374,95 @@ __device__ inline bool general_pos_4pt_dev(const double x[4], const double y[4])
     return true;
 }
 
-__device__ inline bool dlt_4pt_dev(const Keypoint ptsA[4], const Keypoint ptsB[4], double H_out[9]) {
-    double ax[4], ay[4], bx[4], by[4], ta[9], tb[9];
-    if (!normalize_4pt_dev(ptsA, ax, ay, ta) || !normalize_4pt_dev(ptsB, bx, by, tb)) return false;
-    if (!general_pos_4pt_dev(ax, ay) || !general_pos_4pt_dev(bx, by)) return false;
+__device__ inline bool invert3x3_dev(const double h[9], double inv[9]) {
+    double scale = 0.0;
+    for (int i = 0; i < 9; ++i) {
+        if (!isfinite(h[i])) return false;
+        scale = fmax(scale, fabs(h[i]));
+    }
+    if (scale == 0.0) return false;
+
+    double a[9], co[9];
+    for (int i = 0; i < 9; ++i) a[i] = h[i] / scale;
+
+    co[0] = a[4]*a[8] - a[5]*a[7]; co[1] = a[2]*a[7] - a[1]*a[8]; co[2] = a[1]*a[5] - a[2]*a[4];
+    co[3] = a[5]*a[6] - a[3]*a[8]; co[4] = a[0]*a[8] - a[2]*a[6]; co[5] = a[2]*a[3] - a[0]*a[5];
+    co[6] = a[3]*a[7] - a[4]*a[6]; co[7] = a[1]*a[6] - a[0]*a[7]; co[8] = a[0]*a[4] - a[1]*a[3];
+
+    double det = a[0]*co[0] + a[1]*co[3] + a[2]*co[6];
+    double bound = fabs(a[0]*a[4]*a[8]) + fabs(a[0]*a[5]*a[7]) +
+                   fabs(a[1]*a[3]*a[8]) + fabs(a[1]*a[5]*a[6]) +
+                   fabs(a[2]*a[3]*a[7]) + fabs(a[2]*a[4]*a[6]);
+    if (!isfinite(det) || bound == 0.0 || fabs(det) <= 1e-12 * bound) return false;
+
+    for (int i = 0; i < 9; ++i) {
+        inv[i] = (co[i] / det) / scale;
+        if (!isfinite(inv[i])) return false;
+    }
+    return true;
+}
+
+__device__ inline void matmul3x3_dev(const double a[9], const double b[9], double out[9]) {
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            double s = 0.0;
+            for (int k = 0; k < 3; ++k) s += a[3*r + k] * b[3*k + c];
+            out[3*r + c] = s;
+        }
+    }
+}
+
+__device__ inline bool dlt_4pt_dev(const double ax[4], const double ay[4],
+                                   const double bx[4], const double by[4],
+                                   double H_out[9]) {
+    double nax[4], nay[4], nbx[4], nby[4];
+    double ta[9], tb[9];
+    if (!normalize_4pt_dev(ax, ay, nax, nay, ta) ||
+        !normalize_4pt_dev(bx, by, nbx, nby, tb)) return false;
+
+    if (!general_position_4pt_dev(nax, nay) ||
+        !general_position_4pt_dev(nbx, nby)) return false;
 
     double ata[9][9];
-    double vecs[9][9];
+    double vectors[9][9];
     for (int r = 0; r < 9; ++r) {
         for (int c = 0; c < 9; ++c) {
             ata[r][c] = 0.0;
-            vecs[r][c] = (r == c) ? 1.0 : 0.0;
+            vectors[r][c] = (r == c) ? 1.0 : 0.0;
         }
     }
 
     for (int i = 0; i < 4; ++i) {
-        double x = bx[i], y = by[i], u = ax[i], v = ay[i];
-        double r0[9] = {-x, -y, -1.0, 0.0, 0.0, 0.0, u * x, u * y, u};
-        double r1[9] = {0.0, 0.0, 0.0, -x, -y, -1.0, v * x, v * y, v};
+        double x = nbx[i], y = nby[i], u = nax[i], v = nay[i];
+        double row0[9] = {-x, -y, -1.0, 0.0, 0.0, 0.0, u*x, u*y, u};
+        double row1[9] = {0.0, 0.0, 0.0, -x, -y, -1.0, v*x, v*y, v};
         for (int r = 0; r < 9; ++r) {
             for (int c = 0; c < 9; ++c) {
-                ata[r][c] += r0[r] * r0[c] + r1[r] * r1[c];
+                ata[r][c] += row0[r] * row0[c] + row1[r] * row1[c];
             }
         }
     }
 
     bool converged = false;
-    for (int it = 0; it < 4096; ++it) {
+    for (int iter = 0; iter < 4096; ++iter) {
         int p = 0, q = 1;
         double off = 0.0, scale = 0.0;
         for (int r = 0; r < 9; ++r) {
             scale = fmax(scale, fabs(ata[r][r]));
             for (int c = r + 1; c < 9; ++c) {
-                if (fabs(ata[r][c]) > off) { off = fabs(ata[r][c]); p = r; q = c; }
+                if (fabs(ata[r][c]) > off) {
+                    off = fabs(ata[r][c]);
+                    p = r; q = c;
+                }
             }
         }
-        if (off <= 1e-13 * fmax(1.0, scale)) { converged = true; break; }
+        if (off <= 1e-13 * fmax(1.0, scale)) {
+            converged = true;
+            break;
+        }
         double angle = 0.5 * atan2(2.0 * ata[p][q], ata[q][q] - ata[p][p]);
         double c = cos(angle), s = sin(angle);
         double app = ata[p][p], aqq = ata[q][q], apq = ata[p][q];
-        for (int k = 0; k < 9; ++k) {
-            if (k != p && k != q) {
-                double kp = ata[k][p], kq = ata[k][q];
-                ata[k][p] = ata[p][k] = c * kp - s * kq;
-                ata[k][q] = ata[q][k] = s * kp + c * kq;
-            }
-            double vp = vecs[k][p], vq = vecs[k][q];
-            vecs[k][p] = c * vp - s * vq;
-            vecs[k][q] = s * vp + c * vq;
-        }
-        ata[p][p] = c * c * app - 2.0 * s * c * apq + s * s * aqq;
-        ata[q][q] = s * s * app + 2.0 * s * c * apq + c * c * aqq;
-        ata[p][q] = ata[q][p] = 0.0;
-    }
-    if (!converged) return false;
-
-    int order[9] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
-    for (int i = 0; i < 8; ++i) {
-        for (int j = i + 1; j < 9; ++j) {
-            if (ata[order[j]][order[j]] < ata[order[i]][order[i]]) {
-                int tmp = order[i]; order[i] = order[j]; order[j] = tmp;
-            }
-        }
-    }
-    if (ata[order[1]][order[1]] <= 1e-10 * fmax(1.0, ata[order[8]][order[8]])) return false;
-
-    double hn[9], inv_ta[9], tmp_h[9], cand[9];
-    for (int i = 0; i < 9; ++i) hn[i] = vecs[i][order[0]];
-    if (!invert_3x3_dev(ta, inv_ta)) return false;
-    mul_3x3_dev(inv_ta, hn, tmp_h);
-    mul_3x3_dev(tmp_h, tb, cand);
-
-    double scale = 0.0;
-    for (int i = 0; i < 9; ++i) scale = fmax(scale, fabs(cand[i]));
-    if (!isfinite(scale) || scale == 0.0) return false;
-    if (fabs(cand[8]) > 1e-12 * scale) scale = cand[8];
-    for (int i = 0; i < 9; ++i) {
-        cand[i] /= scale;
-        if (!isfinite(cand[i])) return false;
-    }
-    double dummy_inv[9];
-    if (!invert_3x3_dev(hn, dummy_inv)) return false;
-    for (int i = 0; i < 9; ++i) H_out[i] = cand[i];
-    return true;
-}
-
-__device__ inline double reproject_error_dev(const double H[9], const Keypoint& ptA, const Keypoint& ptB) {
-    if (!isfinite(ptA.x) || !isfinite(ptA.y) || !isfinite(ptB.x) || !isfinite(ptB.y)) return 1e300;
-    double z = H[6] * ptB.x + H[7] * ptB.y + H[8];
-    double scale = fabs(H[6] * ptB.x) + fabs(H[7] * ptB.y) + fabs(H[8]);
-    if (!isfinite(z) || fabs(z) <= 1e-12 * scale || scale == 0.0) return 1e300;
-    double x = (H[0] * ptB.x + H[1] * ptB.y + H[2]) / z;
-    double y = (H[3] * ptB.x + H[4] * ptB.y + H[5]) / z;
-    double err = hypot(x - ptA.x, y - ptA.y);
-    return isfinite(err) ? err : 1e300;
-}
-
-static __global__ void ransac_evaluate_kernel(const Keypoint* __restrict__ kptsA,
-                                              const Keypoint* __restrict__ kptsB,
-                                              const Match* __restrict__ matches,
-                                              int num_matches,
-                                              const int* __restrict__ samples,
-                                              int num_iters,
-                                              double inlier_thresh,
-                                              double* __restrict__ cand_H,
-                                              int* __restrict__ cand_inliers,
-                                              double* __restrict__ cand_err) {
-    int iter = blockIdx.x * blockDim.x + threadIdx.x;
-    if (iter >= num_iters) return;
-
-    Keypoint a[4], b[4];
-    for (int j = 0; j < 4; ++j) {
-        int m_idx = samples[iter * 4 + j];
-        Match m = matches[m_idx];
-        a[j] = kptsA[m.idxA];
-        b[j] = kptsB[m.idxB];
-    }
-
-    double H[9];
-    if (!dlt_4pt_dev(a, b, H)) {
-        cand_inliers[iter] = 0;
-        cand_err[iter] = 1e300;
-        return;
-    }
-
-    int inl = 0;
-    double err_sum = 0.0;
-    for (int i = 0; i < num_matches; ++i) {
-        Match m = matches[i];
-        double e = reproject_error_dev(H, kptsA[m.idxA], kptsB[m.idxB]);
-        if (e < inlier_thresh) {
-            ++inl;
-            err_sum += e * e;
-        }
-    }
-
-    for (int i = 0; i < 9; ++i) cand_H[iter * 9 + i] = H[i];
-    cand_inliers[iter] = inl;
-    cand_err[iter] = err_sum;
-}
-
-inline bool fit_homography_npt_host(const std::vector<Keypoint>& ptsA,
-                                    const std::vector<Keypoint>& ptsB,
-                                    Homography& H) {
-    const size_t n = ptsA.size();
-    if (n < 4 || n != ptsB.size()) return false;
-    auto norm_pts = [](const std::vector<Keypoint>& in, std::vector<double>& ox, std::vector<double>& oy, Homography& T) {
-        double cx = 0.0, cy = 0.0;
-        for (const auto& p : in) { cx += p.x; cy += p.y; }
-        cx /= in.size(); cy /= in.size();
-        double dist = 0.0;
-        for (const auto& p : in) dist += std::hypot(p.x - cx, p.y - cy);
-        dist /= in.size();
-        if (dist < 1e-12 || !std::isfinite(dist)) return false;
-        double s = std::sqrt(2.0) / dist;
-        T = Homography::identity();
-        T.h[0] = T.h[4] = s; T.h[2] = -s * cx; T.h[5] = -s * cy;
-        ox.resize(in.size()); oy.resize(in.size());
-        for (size_t i = 0; i < in.size(); ++i) { ox[i] = s * (in[i].x - cx); oy[i] = s * (in[i].y - cy); }
-        return true;
-    };
-    std::vector<double> ax, ay, bx, by;
-    Homography ta, tb;
-    if (!norm_pts(ptsA, ax, ay, ta) || !norm_pts(ptsB, bx, by, tb)) return false;
-    double ata[9][9] = {}, vectors[9][9] = {};
-    for (int i = 0; i < 9; ++i) vectors[i][i] = 1.0;
-    for (size_t i = 0; i < n; ++i) {
-        const double x = bx[i], y = by[i], u = ax[i], v = ay[i];
-        const double rows[2][9] = {{-x, -y, -1, 0, 0, 0, u*x, u*y, u}, {0, 0, 0, -x, -y, -1, v*x, v*y, v}};
-        for (const auto& row : rows) for (int r = 0; r < 9; ++r) for (int c = 0; c < 9; ++c) ata[r][c] += row[r] * row[c];
-    }
-    bool converged = false;
-    for (int it = 0; it < 4096; ++it) {
-        int p = 0, q = 1; double off = 0.0, scale = 0.0;
-        for (int r = 0; r < 9; ++r) {
-            scale = std::max(scale, std::abs(ata[r][r]));
-            for (int c = r + 1; c < 9; ++c) if (std::abs(ata[r][c]) > off) { off = std::abs(ata[r][c]); p = r; q = c; }
-        }
-        if (off <= 1e-13 * std::max(1.0, scale)) { converged = true; break; }
-        double angle = 0.5 * std::atan2(2.0 * ata[p][q], ata[q][q] - ata[p][p]);
-        double c = std::cos(angle), s = std::sin(angle), app = ata[p][p], aqq = ata[q][q], apq = ata[p][q];
         for (int k = 0; k < 9; ++k) {
             if (k != p && k != q) {
                 double kp = ata[k][p], kq = ata[k][q];
@@ -587,258 +470,11 @@ inline bool fit_homography_npt_host(const std::vector<Keypoint>& ptsA,
                 ata[k][q] = ata[q][k] = s * kp + c * kq;
             }
             double vp = vectors[k][p], vq = vectors[k][q];
-            vectors[k][p] = c * vp - s * vq; vectors[k][q] = s * vp + c * vq;
+            vectors[k][p] = c * vp - s * vq;
+            vectors[k][q] = s * vp + c * vq;
         }
-        ata[p][p] = c*c*app - 2*s*c*apq + s*s*aqq;
-        ata[q][q] = s*s*app + 2*s*c*apq + c*c*aqq;
-        ata[p][q] = ata[q][p] = 0.0;
-    }
-    if (!converged) return false;
-    std::array<int, 9> order{{0,1,2,3,4,5,6,7,8}};
-    std::sort(order.begin(), order.end(), [&](int i, int j) { return ata[i][i] < ata[j][j]; });
-    if (ata[order[1]][order[1]] <= 1e-10 * std::max(1.0, ata[order[8]][order[8]])) return false;
-    Homography hn, inv_ta;
-    for (int i = 0; i < 9; ++i) hn.h[i] = vectors[i][order[0]];
-    if (!ta.inverse(inv_ta)) return false;
-    auto mul = [](const Homography& a, const Homography& b) {
-        Homography res;
-        for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) {
-            res.h[3*r+c] = 0.0;
-            for (int k = 0; k < 3; ++k) res.h[3*r+c] += a.h[3*r+k] * b.h[3*k+c];
-        }
-        return res;
-    };
-    Homography cand = mul(mul(inv_ta, hn), tb);
-    double scale = 0.0;
-    for (double v : cand.h) scale = std::max(scale, std::abs(v));
-    if (!std::isfinite(scale) || scale == 0.0) return false;
-    if (std::abs(cand.h[8]) > 1e-12 * scale) scale = cand.h[8];
-    for (double& v : cand.h) { v /= scale; if (!std::isfinite(v)) return false; }
-    Homography dummy_inv;
-    if (!hn.inverse(dummy_inv)) return false;
-    H = cand;
-    return true;
-}
-
-inline bool run_gpu_stage5_ransac(const Keypoint* d_kptsA, const Keypoint* d_kptsB,
-                                  const std::vector<Keypoint>& kptsA,
-                                  const std::vector<Keypoint>& kptsB,
-                                  const std::vector<Match>& matches,
-                                  Homography& best_H,
-                                  std::vector<int>& inlier_indices,
-                                  const Params& params) {
-    best_H = Homography::identity();
-    inlier_indices.clear();
-    const int num_matches = static_cast<int>(matches.size());
-    if (num_matches < 4 || params.ransac_iterations <= 0) return false;
-
-    const int num_iters = params.ransac_iterations;
-    std::vector<int> h_samples(static_cast<size_t>(num_iters) * 4);
-    std::mt19937 rng(0x54524943u);
-    std::uniform_int_distribution<int> pick(0, num_matches - 1);
-    for (int it = 0; it < num_iters; ++it) {
-        int s[4];
-        for (int j = 0; j < 4; ++j) {
-            bool dup;
-            do {
-                s[j] = pick(rng);
-                dup = false;
-                for (int k = 0; k < j; ++k) if (s[k] == s[j]) dup = true;
-            } while (dup);
-            h_samples[it * 4 + j] = s[j];
-        }
-    }
-
-    Match* d_matches = nullptr;
-    int* d_samples = nullptr;
-    double* d_cand_H = nullptr;
-    int* d_cand_inliers = nullptr;
-    double* d_cand_err = nullptr;
-    CUDA_CHECK(cudaMalloc(&d_matches, num_matches * sizeof(Match)));
-    CUDA_CHECK(cudaMalloc(&d_samples, h_samples.size() * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_cand_H, static_cast<size_t>(num_iters) * 9 * sizeof(double)));
-    CUDA_CHECK(cudaMalloc(&d_cand_inliers, num_iters * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_cand_err, num_iters * sizeof(double)));
-
-    CUDA_CHECK(cudaMemcpy(d_matches, matches.data(), num_matches * sizeof(Match), cudaMemcpyHostToDevice));
-    CUDA_CHECK(cudaMemcpy(d_samples, h_samples.data(), h_samples.size() * sizeof(int), cudaMemcpyHostToDevice));
-
-    int blk = 64;
-    int grd = (num_iters + blk - 1) / blk;
-    ransac_evaluate_kernel<<<grd, blk>>>(d_kptsA, d_kptsB, d_matches, num_matches,
-                                         d_samples, num_iters, params.ransac_inlier_thresh,
-                                         d_cand_H, d_cand_inliers, d_cand_err);
-
-    std::vector<int> h_cand_inliers(num_iters);
-    std::vector<double> h_cand_err(num_iters);
-    CUDA_CHECK(cudaMemcpy(h_cand_inliers.data(), d_cand_inliers, num_iters * sizeof(int), cudaMemcpyDeviceToHost));
-    CUDA_CHECK(cudaMemcpy(h_cand_err.data(), d_cand_err, num_iters * sizeof(double), cudaMemcpyDeviceToHost));
-
-    // Phát lại logic dừng sớm & tie-break của V0
-    int limit = num_iters;
-    int best_iter = -1;
-    int best_inl = 0;
-    double best_err = std::numeric_limits<double>::infinity();
-    for (int it = 0; it < limit; ++it) {
-        int inl = h_cand_inliers[it];
-        double err = h_cand_err[it];
-        if (inl < 4) continue;
-        if (inl > best_inl || (inl == best_inl && err < best_err)) {
-            best_inl = inl;
-            best_err = err;
-            best_iter = it;
-            double ratio = static_cast<double>(best_inl) / num_matches;
-            double miss = 1.0 - std::pow(ratio, 4);
-            if (miss <= 0.0) limit = it + 1;
-            else {
-                double needed = std::ceil(std::log1p(-params.ransac_confidence) / std::log(miss));
-                if (std::isfinite(needed) && needed < limit)
-                    limit = std::max(it + 1, static_cast<int>(needed));
-            }
-        }
-    }
-
-    if (best_iter >= 0) {
-        CUDA_CHECK(cudaMemcpy(best_H.h, d_cand_H + best_iter * 9, 9 * sizeof(double), cudaMemcpyDeviceToHost));
-    }
-
-    CUDA_CHECK(cudaFree(d_matches));
-    CUDA_CHECK(cudaFree(d_samples));
-    CUDA_CHECK(cudaFree(d_cand_H));
-    CUDA_CHECK(cudaFree(d_cand_inliers));
-    CUDA_CHECK(cudaFree(d_cand_err));
-
-    if (best_iter < 0) return false;
-
-    auto score_host = [&](const Homography& H_test, std::vector<int>& out_inl) {
-        out_inl.clear();
-        double err_sum = 0.0;
-        for (int i = 0; i < num_matches; ++i) {
-            const auto& m = matches[i];
-            const auto& ptA = kptsA[m.idxA];
-            const auto& ptB = kptsB[m.idxB];
-            double z = H_test.h[6] * ptB.x + H_test.h[7] * ptB.y + H_test.h[8];
-            double sc = std::abs(H_test.h[6] * ptB.x) + std::abs(H_test.h[7] * ptB.y) + std::abs(H_test.h[8]);
-            if (!std::isfinite(z) || std::abs(z) <= 1e-12 * sc || sc == 0.0) continue;
-            double x = (H_test.h[0] * ptB.x + H_test.h[1] * ptB.y + H_test.h[2]) / z;
-            double y = (H_test.h[3] * ptB.x + H_test.h[4] * ptB.y + H_test.h[5]) / z;
-            double e = std::hypot(x - ptA.x, y - ptA.y);
-            if (std::isfinite(e) && e < params.ransac_inlier_thresh) {
-                out_inl.push_back(i);
-                err_sum += e * e;
-            }
-        }
-        return err_sum;
-    };
-
-    best_err = score_host(best_H, inlier_indices);
-    std::vector<int> cand_inl;
-    for (int pass = 0; pass < 5; ++pass) {
-        std::vector<Keypoint> a, b;
-        a.reserve(inlier_indices.size()); b.reserve(inlier_indices.size());
-        for (int idx : inlier_indices) {
-            a.push_back(kptsA[matches[idx].idxA]);
-            b.push_back(kptsB[matches[idx].idxB]);
-        }
-        Homography refined;
-        if (!fit_homography_npt_host(a, b, refined)) break;
-        double err = score_host(refined, cand_inl);
-        if (cand_inl.size() < inlier_indices.size()
-            || (cand_inl.size() == inlier_indices.size() && err >= best_err)) break;
-        best_H = refined;
-        inlier_indices = cand_inl;
-        best_err = err;
-    }
-    return inlier_indices.size() >= 4;
-}
-
-struct MatchIdxALess {
-    __host__ __device__ bool operator()(const Match& a, const Match& b) const {
-        return a.idxA < b.idxA;
-    }
-};
-
-__device__ inline bool fit_homography_npt_dev(const Keypoint* __restrict__ kptsA,
-                                              const Keypoint* __restrict__ kptsB,
-                                              const Match* __restrict__ matches,
-                                              const int* __restrict__ inl_idx,
-                                              int n,
-                                              double H_out[9]) {
-    if (n < 4) return false;
-    auto norm_side = [&](bool useA, double& cx, double& cy, double& s, double T[9]) -> bool {
-        cx = 0.0; cy = 0.0;
-        for (int i = 0; i < n; ++i) {
-            const Keypoint& p = useA ? kptsA[matches[inl_idx[i]].idxA] : kptsB[matches[inl_idx[i]].idxB];
-            if (!isfinite(p.x) || !isfinite(p.y)) return false;
-            cx += p.x; cy += p.y;
-        }
-        cx /= n; cy /= n;
-        double dist = 0.0;
-        for (int i = 0; i < n; ++i) {
-            const Keypoint& p = useA ? kptsA[matches[inl_idx[i]].idxA] : kptsB[matches[inl_idx[i]].idxB];
-            dist += hypot(p.x - cx, p.y - cy);
-        }
-        dist /= n;
-        if (dist < 1e-12 || !isfinite(dist)) return false;
-        s = 1.4142135623730950488 / dist;
-        T[0] = s;   T[1] = 0.0; T[2] = -s * cx;
-        T[3] = 0.0; T[4] = s;   T[5] = -s * cy;
-        T[6] = 0.0; T[7] = 0.0; T[8] = 1.0;
-        return true;
-    };
-
-    double cax, cay, sa, cbx, cby, sb, ta[9], tb[9];
-    if (!norm_side(true, cax, cay, sa, ta) || !norm_side(false, cbx, cby, sb, tb)) return false;
-
-    double ata[9][9], vecs[9][9];
-    for (int r = 0; r < 9; ++r) {
-        for (int c = 0; c < 9; ++c) {
-            ata[r][c] = 0.0;
-            vecs[r][c] = (r == c) ? 1.0 : 0.0;
-        }
-    }
-
-    for (int i = 0; i < n; ++i) {
-        const Match& m = matches[inl_idx[i]];
-        double u = sa * (kptsA[m.idxA].x - cax);
-        double v = sa * (kptsA[m.idxA].y - cay);
-        double x = sb * (kptsB[m.idxB].x - cbx);
-        double y = sb * (kptsB[m.idxB].y - cby);
-        double r0[9] = {-x, -y, -1.0, 0.0, 0.0, 0.0, u * x, u * y, u};
-        double r1[9] = {0.0, 0.0, 0.0, -x, -y, -1.0, v * x, v * y, v};
-        for (int r = 0; r < 9; ++r) {
-            for (int c = 0; c < 9; ++c) {
-                ata[r][c] += r0[r] * r0[c] + r1[r] * r1[c];
-            }
-        }
-    }
-
-    bool converged = false;
-    for (int it = 0; it < 4096; ++it) {
-        int p = 0, q = 1;
-        double off = 0.0, scale = 0.0;
-        for (int r = 0; r < 9; ++r) {
-            scale = fmax(scale, fabs(ata[r][r]));
-            for (int c = r + 1; c < 9; ++c) {
-                if (fabs(ata[r][c]) > off) { off = fabs(ata[r][c]); p = r; q = c; }
-            }
-        }
-        if (off <= 1e-13 * fmax(1.0, scale)) { converged = true; break; }
-        double angle = 0.5 * atan2(2.0 * ata[p][q], ata[q][q] - ata[p][p]);
-        double c = cos(angle), s = sin(angle);
-        double app = ata[p][p], aqq = ata[q][q], apq = ata[p][q];
-        for (int k = 0; k < 9; ++k) {
-            if (k != p && k != q) {
-                double kp = ata[k][p], kq = ata[k][q];
-                ata[k][p] = ata[p][k] = c * kp - s * kq;
-                ata[k][q] = ata[q][k] = s * kp + c * kq;
-            }
-            double vp = vecs[k][p], vq = vecs[k][q];
-            vecs[k][p] = c * vp - s * vq;
-            vecs[k][q] = s * vp + c * vq;
-        }
-        ata[p][p] = c * c * app - 2.0 * s * c * apq + s * s * aqq;
-        ata[q][q] = s * s * app + 2.0 * s * c * apq + c * c * aqq;
+        ata[p][p] = c*c*app - 2.0*s*c*apq + s*s*aqq;
+        ata[q][q] = s*s*app + 2.0*s*c*apq + c*c*aqq;
         ata[p][q] = ata[q][p] = 0.0;
     }
     if (!converged) return false;
@@ -847,189 +483,368 @@ __device__ inline bool fit_homography_npt_dev(const Keypoint* __restrict__ kptsA
     for (int i = 0; i < 8; ++i) {
         for (int j = i + 1; j < 9; ++j) {
             if (ata[order[j]][order[j]] < ata[order[i]][order[i]]) {
-                int tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+                int tmp = order[i];
+                order[i] = order[j];
+                order[j] = tmp;
             }
         }
     }
     if (ata[order[1]][order[1]] <= 1e-10 * fmax(1.0, ata[order[8]][order[8]])) return false;
 
-    double hn[9], inv_ta[9], tmp_h[9], cand[9];
-    for (int i = 0; i < 9; ++i) hn[i] = vecs[i][order[0]];
-    if (!invert_3x3_dev(ta, inv_ta)) return false;
-    mul_3x3_dev(inv_ta, hn, tmp_h);
-    mul_3x3_dev(tmp_h, tb, cand);
+    double hn[9], inv_ta[9], tmp[9], cand[9];
+    for (int i = 0; i < 9; ++i) hn[i] = vectors[i][order[0]];
+    if (!invert3x3_dev(ta, inv_ta)) return false;
+
+    matmul3x3_dev(inv_ta, hn, tmp);
+    matmul3x3_dev(tmp, tb, cand);
 
     double scale = 0.0;
     for (int i = 0; i < 9; ++i) scale = fmax(scale, fabs(cand[i]));
     if (!isfinite(scale) || scale == 0.0) return false;
     if (fabs(cand[8]) > 1e-12 * scale) scale = cand[8];
+
     for (int i = 0; i < 9; ++i) {
         cand[i] /= scale;
         if (!isfinite(cand[i])) return false;
     }
-    double dummy_inv[9];
-    if (!invert_3x3_dev(hn, dummy_inv)) return false;
+
+    double inv_hn[9];
+    if (!invert3x3_dev(hn, inv_hn)) return false;
+
     for (int i = 0; i < 9; ++i) H_out[i] = cand[i];
     return true;
 }
 
-static __global__ void ransac_select_and_refine_kernel(const Keypoint* __restrict__ kptsA,
-                                                       const Keypoint* __restrict__ kptsB,
-                                                       const Match* __restrict__ matches,
-                                                       int num_matches,
-                                                       const double* __restrict__ cand_H,
-                                                       const int* __restrict__ cand_inliers,
-                                                       const double* __restrict__ cand_err,
-                                                       int num_iters,
-                                                       double inlier_thresh,
-                                                       double confidence,
-                                                       int* __restrict__ inl_buf,
-                                                       int* __restrict__ cand_inl_buf,
-                                                       double* __restrict__ out_H,
-                                                       int* __restrict__ out_inl_count) {
-    if (threadIdx.x != 0 || blockIdx.x != 0) return;
+static __global__ void ransac_hypotheses_kernel(const Keypoint* __restrict__ kptsA,
+                                                const Keypoint* __restrict__ kptsB,
+                                                const Match* __restrict__ matches,
+                                                int num_matches,
+                                                const int4* __restrict__ samples,
+                                                int num_iterations,
+                                                double inlier_thresh,
+                                                int* __restrict__ out_inliers,
+                                                double* __restrict__ out_errors,
+                                                double* __restrict__ out_H) {
+    int iter = blockIdx.x * blockDim.x + threadIdx.x;
+    if (iter >= num_iterations) return;
 
+    int4 s = samples[iter];
+    int idx[4] = {s.x, s.y, s.z, s.w};
+
+    double ax[4], ay[4], bx[4], by[4];
+    for (int j = 0; j < 4; ++j) {
+        Match m = matches[idx[j]];
+        ax[j] = static_cast<double>(kptsA[m.idxA].x);
+        ay[j] = static_cast<double>(kptsA[m.idxA].y);
+        bx[j] = static_cast<double>(kptsB[m.idxB].x);
+        by[j] = static_cast<double>(kptsB[m.idxB].y);
+    }
+
+    double H[9];
+    if (!dlt_4pt_dev(ax, ay, bx, by, H)) {
+        out_inliers[iter] = 0;
+        out_errors[iter] = 1e30;
+        return;
+    }
+
+    int count = 0;
+    double err_sum = 0.0;
+    for (int i = 0; i < num_matches; ++i) {
+        Match m = matches[i];
+        double pxA = static_cast<double>(kptsA[m.idxA].x);
+        double pyA = static_cast<double>(kptsA[m.idxA].y);
+        double pxB = static_cast<double>(kptsB[m.idxB].x);
+        double pyB = static_cast<double>(kptsB[m.idxB].y);
+
+        double z = H[6] * pxB + H[7] * pyB + H[8];
+        double sc = fabs(H[6] * pxB) + fabs(H[7] * pyB) + fabs(H[8]);
+        if (!isfinite(z) || sc == 0.0 || fabs(z) <= 1e-12 * sc) continue;
+
+        double rx = (H[0] * pxB + H[1] * pyB + H[2]) / z;
+        double ry = (H[3] * pxB + H[4] * pyB + H[5]) / z;
+        double e = hypot(rx - pxA, ry - pyA);
+        if (isfinite(e) && e < inlier_thresh) {
+            count++;
+            err_sum += e * e;
+        }
+    }
+
+    out_inliers[iter] = count;
+    out_errors[iter] = err_sum;
+    for (int i = 0; i < 9; ++i) {
+        out_H[iter * 9 + i] = H[i];
+    }
+}
+
+/**
+ * @brief Điều phối RANSAC trên GPU:
+ *  1. Sinh mẫu từ RNG seed 0x54524943u giống V0.
+ *  2. Chạy kernel đánh giá đồng thời 2000 giả thuyết trên GPU.
+ *  3. Phát lại đúng quy tắc dừng sớm (confidence 0.99) của V0 để chọn mô hình tốt nhất.
+ *  4. Tinh chỉnh trên toàn bộ tập Inlier.
+ */
+inline bool estimate_homography_ransac_gpu(
+    const std::vector<Keypoint>& kptsA,
+    const std::vector<Keypoint>& kptsB,
+    const std::vector<Match>& matches,
+    const Keypoint* d_kptsA,
+    const Keypoint* d_kptsB,
+    Homography& best_H,
+    std::vector<int>& inlier_indices,
+    const Params& params,
+    cudaStream_t stream = 0) {
+
+    best_H = Homography::identity();
+    inlier_indices.clear();
+
+    if (matches.size() < 4 || params.ransac_iterations <= 0 ||
+        !std::isfinite(params.ransac_inlier_thresh) || params.ransac_inlier_thresh <= 0.0 ||
+        !std::isfinite(params.ransac_confidence) || params.ransac_confidence <= 0.0 ||
+        params.ransac_confidence >= 1.0) {
+        return false;
+    }
+
+    for (const auto& m : matches) {
+        if (m.idxA < 0 || m.idxB < 0 ||
+            static_cast<size_t>(m.idxA) >= kptsA.size() ||
+            static_cast<size_t>(m.idxB) >= kptsB.size() ||
+            !std::isfinite(kptsA[m.idxA].x) || !std::isfinite(kptsA[m.idxA].y) ||
+            !std::isfinite(kptsB[m.idxB].x) || !std::isfinite(kptsB[m.idxB].y)) {
+            return false;
+        }
+    }
+
+    const int num_matches = static_cast<int>(matches.size());
+    const int num_iters = params.ransac_iterations;
+
+    std::mt19937 rng(0x54524943u);
+    std::uniform_int_distribution<size_t> pick(0, matches.size() - 1);
+    std::vector<int4> h_samples(num_iters);
+
+    for (int iter = 0; iter < num_iters; ++iter) {
+        int s[4] = {};
+        for (int j = 0; j < 4; ++j) {
+            bool dup;
+            do {
+                s[j] = static_cast<int>(pick(rng));
+                dup = false;
+                for (int k = 0; k < j; ++k) {
+                    if (s[k] == s[j]) dup = true;
+                }
+            } while (dup);
+        }
+        h_samples[iter] = make_int4(s[0], s[1], s[2], s[3]);
+    }
+
+    Match* d_matches = nullptr;
+    int4* d_samples = nullptr;
+    int* d_inliers = nullptr;
+    double* d_errors = nullptr;
+    double* d_H_all = nullptr;
+
+    CUDA_CHECK(cudaMalloc(&d_matches, num_matches * sizeof(Match)));
+    CUDA_CHECK(cudaMalloc(&d_samples, num_iters * sizeof(int4)));
+    CUDA_CHECK(cudaMalloc(&d_inliers, num_iters * sizeof(int)));
+    CUDA_CHECK(cudaMalloc(&d_errors, num_iters * sizeof(double)));
+    CUDA_CHECK(cudaMalloc(&d_H_all, num_iters * 9 * sizeof(double)));
+
+    CUDA_CHECK(cudaMemcpyAsync(d_matches, matches.data(), num_matches * sizeof(Match), cudaMemcpyHostToDevice, stream));
+    CUDA_CHECK(cudaMemcpyAsync(d_samples, h_samples.data(), num_iters * sizeof(int4), cudaMemcpyHostToDevice, stream));
+
+    int blk = 128;
+    int grd = (num_iters + blk - 1) / blk;
+    ransac_hypotheses_kernel<<<grd, blk, 0, stream>>>(
+        d_kptsA, d_kptsB, d_matches, num_matches,
+        d_samples, num_iters, params.ransac_inlier_thresh,
+        d_inliers, d_errors, d_H_all);
+
+    std::vector<int> h_inliers(num_iters, 0);
+    std::vector<double> h_errors(num_iters, 1e30);
+    std::vector<double> h_H_all(num_iters * 9, 0.0);
+
+    CUDA_CHECK(cudaMemcpyAsync(h_inliers.data(), d_inliers, num_iters * sizeof(int), cudaMemcpyDeviceToHost, stream));
+    CUDA_CHECK(cudaMemcpyAsync(h_errors.data(), d_errors, num_iters * sizeof(double), cudaMemcpyDeviceToHost, stream));
+    CUDA_CHECK(cudaMemcpyAsync(h_H_all.data(), d_H_all, num_iters * 9 * sizeof(double), cudaMemcpyDeviceToHost, stream));
+    CUDA_CHECK(cudaStreamSynchronize(stream));
+
+    CUDA_CHECK(cudaFree(d_matches));
+    CUDA_CHECK(cudaFree(d_samples));
+    CUDA_CHECK(cudaFree(d_inliers));
+    CUDA_CHECK(cudaFree(d_errors));
+    CUDA_CHECK(cudaFree(d_H_all));
+
+    // Phát lại vòng lặp dừng sớm của V0 trên kết quả GPU
     int limit = num_iters;
-    int best_iter = -1;
-    int best_inl = 0;
-    double best_err = 1e300;
-    for (int it = 0; it < limit; ++it) {
-        int inl = cand_inliers[it];
-        double err = cand_err[it];
-        if (inl < 4) continue;
-        if (inl > best_inl || (inl == best_inl && err < best_err)) {
-            best_inl = inl;
-            best_err = err;
-            best_iter = it;
-            double ratio = static_cast<double>(best_inl) / num_matches;
-            double miss = 1.0 - pow(ratio, 4.0);
-            if (miss <= 0.0) limit = it + 1;
-            else {
-                double needed = ceil(log1p(-confidence) / log(miss));
-                if (isfinite(needed) && needed < limit) {
-                    int n_lim = static_cast<int>(needed);
-                    limit = (it + 1 > n_lim) ? (it + 1) : n_lim;
+    int best_count = 0;
+    double best_error = std::numeric_limits<double>::infinity();
+
+    for (int iter = 0; iter < limit; ++iter) {
+        int c = h_inliers[iter];
+        double err = h_errors[iter];
+        if (c < 4) continue;
+        if (c > best_count || (c == best_count && err < best_error)) {
+            best_count = c;
+            best_error = err;
+            for (int i = 0; i < 9; ++i) best_H.h[i] = h_H_all[iter * 9 + i];
+
+            double ratio = static_cast<double>(best_count) / matches.size();
+            double miss = 1.0 - std::pow(ratio, 4);
+            if (miss <= 0.0) {
+                limit = iter + 1;
+            } else {
+                double needed = std::ceil(std::log1p(-params.ransac_confidence) / std::log(miss));
+                if (std::isfinite(needed) && needed < limit) {
+                    limit = std::max(iter + 1, static_cast<int>(needed));
                 }
             }
         }
     }
 
-    if (best_iter < 0) {
-        *out_inl_count = 0;
-        return;
-    }
+    if (best_count < 4) return false;
 
-    double H_cur[9];
-    for (int i = 0; i < 9; ++i) H_cur[i] = cand_H[best_iter * 9 + i];
-
-    auto score_dev = [&](const double H_test[9], int* buf, int& out_cnt) -> double {
-        out_cnt = 0;
-        double err_sum = 0.0;
-        for (int i = 0; i < num_matches; ++i) {
-            Match m = matches[i];
-            double e = reproject_error_dev(H_test, kptsA[m.idxA], kptsB[m.idxB]);
-            if (e < inlier_thresh) {
-                buf[out_cnt++] = i;
-                err_sum += e * e;
+    auto score_host = [&](const Homography& h, std::vector<int>& inliers) {
+        inliers.clear();
+        double error = 0.0;
+        for (size_t i = 0; i < matches.size(); ++i) {
+            const auto& m = matches[i];
+            double e = reproject_error(h, kptsA[m.idxA], kptsB[m.idxB]);
+            if (e < params.ransac_inlier_thresh) {
+                inliers.push_back(static_cast<int>(i));
+                error += e * e;
             }
         }
-        return err_sum;
+        return error;
     };
 
-    int cur_cnt = 0;
-    best_err = score_dev(H_cur, inl_buf, cur_cnt);
+    best_error = score_host(best_H, inlier_indices);
+    if (inlier_indices.size() < 4) return false;
 
+    std::vector<int> candidate_inliers;
     for (int pass = 0; pass < 5; ++pass) {
-        double H_ref[9];
-        if (!fit_homography_npt_dev(kptsA, kptsB, matches, inl_buf, cur_cnt, H_ref)) break;
-        int new_cnt = 0;
-        double new_err = score_dev(H_ref, cand_inl_buf, new_cnt);
-        if (new_cnt < cur_cnt || (new_cnt == cur_cnt && new_err >= best_err)) break;
-        for (int i = 0; i < 9; ++i) H_cur[i] = H_ref[i];
-        for (int i = 0; i < new_cnt; ++i) inl_buf[i] = cand_inl_buf[i];
-        cur_cnt = new_cnt;
-        best_err = new_err;
+        std::vector<Keypoint> a, b;
+        a.reserve(inlier_indices.size());
+        b.reserve(inlier_indices.size());
+        for (int idx : inlier_indices) {
+            a.push_back(kptsA[matches[idx].idxA]);
+            b.push_back(kptsB[matches[idx].idxB]);
+        }
+        Homography refined;
+        if (!fit_homography_inliers(a, b, refined)) break;
+        double error = score_host(refined, candidate_inliers);
+        if (candidate_inliers.size() < inlier_indices.size() ||
+            (candidate_inliers.size() == inlier_indices.size() && error >= best_error)) {
+            break;
+        }
+        best_H = refined;
+        inlier_indices = candidate_inliers;
+        best_error = error;
     }
 
-    for (int i = 0; i < 9; ++i) out_H[i] = H_cur[i];
-    *out_inl_count = cur_cnt;
+    return true;
 }
 
-inline bool run_gpu_stage5_ransac_device(const Keypoint* d_kptsA,
-                                         const Keypoint* d_kptsB,
-                                         const Match* d_matches,
-                                         int num_matches,
-                                         Homography& best_H,
-                                         std::vector<int>* out_inliers_opt,
-                                         const Params& params) {
-    best_H = Homography::identity();
-    if (out_inliers_opt) out_inliers_opt->clear();
-    if (num_matches < 4 || params.ransac_iterations <= 0) return false;
+/**
+ * @brief Tính toán và kiểm tra an toàn hộp bao Canvas cho Stage 6 (Planar & Cylindrical)
+ *        khớp hoàn toàn với v0_stage6.cpp.
+ */
+inline bool compute_canvas_geometry(
+    const Image& A, const Image& B, const Homography& H, const Params& params,
+    Homography& H_inv, int& canvas_w, int& canvas_h,
+    long long& origin_x, long long& origin_y,
+    double& focal, double& cx, double& cy) {
 
-    const int num_iters = params.ransac_iterations;
-    std::vector<int> h_samples(static_cast<size_t>(num_iters) * 4);
-    std::mt19937 rng(0x54524943u);
-    std::uniform_int_distribution<int> pick(0, num_matches - 1);
-    for (int it = 0; it < num_iters; ++it) {
-        int s[4];
-        for (int j = 0; j < 4; ++j) {
-            bool dup;
-            do {
-                s[j] = pick(rng);
-                dup = false;
-                for (int k = 0; k < j; ++k) if (s[k] == s[j]) dup = true;
-            } while (dup);
-            h_samples[it * 4 + j] = s[j];
+    if (A.empty() || B.empty() || (params.blend_mode != 0 && params.blend_mode != 1)) {
+        return false;
+    }
+    focal = (params.focal_px == 0.0) ? static_cast<double>(A.width) : params.focal_px;
+    if (params.cylindrical && (!std::isfinite(focal) || focal <= 0.0)) {
+        return false;
+    }
+    cx = (A.width - 1) * 0.5;
+    cy = (A.height - 1) * 0.5;
+
+    Homography H_norm = H;
+    double scale = 0.0;
+    for (double v : H_norm.h) {
+        if (!std::isfinite(v)) return false;
+        scale = std::max(scale, std::abs(v));
+    }
+    if (scale == 0.0) return false;
+    double div = (std::abs(H_norm.h[8]) > 1e-12 * scale) ? H_norm.h[8] : scale;
+    for (double& v : H_norm.h) v /= div;
+
+    const double corners[4][2] = {
+        {0.0, 0.0},
+        {static_cast<double>(B.width - 1), 0.0},
+        {0.0, static_cast<double>(B.height - 1)},
+        {static_cast<double>(B.width - 1), static_cast<double>(B.height - 1)}
+    };
+
+    double min_x = 0.0, min_y = 0.0;
+    double max_x = static_cast<double>(A.width - 1);
+    double max_y = static_cast<double>(A.height - 1);
+    bool valid = true;
+    double prev_w = 0.0;
+
+    for (const auto& c : corners) {
+        double px = 0.0, py = 0.0;
+        double w = H_norm.h[6] * c[0] + H_norm.h[7] * c[1] + H_norm.h[8];
+        if (prev_w != 0.0 && std::signbit(w) != std::signbit(prev_w)) valid = false;
+        prev_w = w;
+        if (!H_norm.project_checked(c[0], c[1], px, py) || !std::isfinite(px) || !std::isfinite(py)) {
+            valid = false;
+            break;
+        }
+        min_x = std::min(min_x, px);
+        max_x = std::max(max_x, px);
+        min_y = std::min(min_y, py);
+        max_y = std::max(max_y, py);
+    }
+
+    double canvas_w_d = std::ceil(max_x) - std::floor(min_x) + 1.0;
+    double canvas_h_d = std::ceil(max_y) - std::floor(min_y) + 1.0;
+    const double max_allowed_pixels = std::min(
+        kMaxCanvasPixels,
+        kMaxCanvasScale * static_cast<double>(A.width + B.width) *
+        static_cast<double>(std::max(A.height, B.height)));
+
+    if (!valid || !H_norm.inverse(H_inv) || !std::isfinite(canvas_w_d * canvas_h_d) ||
+        canvas_w_d <= 0.0 || canvas_h_d <= 0.0 || canvas_w_d * canvas_h_d > max_allowed_pixels) {
+        std::cerr << "[Error] Stage 6: invalid homography or excessive canvas; no panorama.\n";
+        return false;
+    }
+
+    if (params.cylindrical) {
+        double nearest_x = std::max(min_x, std::min(cx, max_x));
+        double scale_max = 1.0 / std::hypot(1.0, (nearest_x - cx) / focal);
+        double scale_min = std::min(1.0 / std::hypot(1.0, (min_x - cx) / focal),
+                                    1.0 / std::hypot(1.0, (max_x - cx) / focal));
+        double ys[4] = {
+            (min_y - cy) * scale_min, (min_y - cy) * scale_max,
+            (max_y - cy) * scale_min, (max_y - cy) * scale_max
+        };
+        min_x = cx + focal * std::atan((min_x - cx) / focal);
+        max_x = cx + focal * std::atan((max_x - cx) / focal);
+        min_y = cy + *std::min_element(ys, ys + 4);
+        max_y = cy + *std::max_element(ys, ys + 4);
+        canvas_w_d = std::ceil(max_x) - std::floor(min_x) + 1.0;
+        canvas_h_d = std::ceil(max_y) - std::floor(min_y) + 1.0;
+        if (!std::isfinite(canvas_w_d * canvas_h_d) || canvas_w_d <= 0.0 || canvas_h_d <= 0.0 ||
+            canvas_w_d * canvas_h_d > max_allowed_pixels) {
+            return false;
         }
     }
 
-    int *d_samples = nullptr, *d_cand_inliers = nullptr, *d_inl_buf = nullptr, *d_cand_inl_buf = nullptr, *d_out_inl_count = nullptr;
-    double *d_cand_H = nullptr, *d_cand_err = nullptr, *d_out_H = nullptr;
-    CUDA_CHECK(cudaMalloc(&d_samples, h_samples.size() * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_cand_H, static_cast<size_t>(num_iters) * 9 * sizeof(double)));
-    CUDA_CHECK(cudaMalloc(&d_cand_inliers, num_iters * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_cand_err, num_iters * sizeof(double)));
-    CUDA_CHECK(cudaMalloc(&d_inl_buf, num_matches * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_cand_inl_buf, num_matches * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_out_H, 9 * sizeof(double)));
-    CUDA_CHECK(cudaMalloc(&d_out_inl_count, sizeof(int)));
-
-    CUDA_CHECK(cudaMemcpy(d_samples, h_samples.data(), h_samples.size() * sizeof(int), cudaMemcpyHostToDevice));
-
-    int blk = 64;
-    int grd = (num_iters + blk - 1) / blk;
-    ransac_evaluate_kernel<<<grd, blk>>>(d_kptsA, d_kptsB, d_matches, num_matches,
-                                         d_samples, num_iters, params.ransac_inlier_thresh,
-                                         d_cand_H, d_cand_inliers, d_cand_err);
-
-    ransac_select_and_refine_kernel<<<1, 1>>>(d_kptsA, d_kptsB, d_matches, num_matches,
-                                              d_cand_H, d_cand_inliers, d_cand_err,
-                                              num_iters, params.ransac_inlier_thresh, params.ransac_confidence,
-                                              d_inl_buf, d_cand_inl_buf, d_out_H, d_out_inl_count);
-
-    int inl_count = 0;
-    CUDA_CHECK(cudaMemcpy(&inl_count, d_out_inl_count, sizeof(int), cudaMemcpyDeviceToHost));
-    if (inl_count >= 4) {
-        CUDA_CHECK(cudaMemcpy(best_H.h, d_out_H, 9 * sizeof(double), cudaMemcpyDeviceToHost));
-        if (out_inliers_opt) {
-            out_inliers_opt->resize(inl_count);
-            CUDA_CHECK(cudaMemcpy(out_inliers_opt->data(), d_inl_buf, inl_count * sizeof(int), cudaMemcpyDeviceToHost));
-        }
-    }
-
-    CUDA_CHECK(cudaFree(d_samples));
-    CUDA_CHECK(cudaFree(d_cand_H));
-    CUDA_CHECK(cudaFree(d_cand_inliers));
-    CUDA_CHECK(cudaFree(d_cand_err));
-    CUDA_CHECK(cudaFree(d_inl_buf));
-    CUDA_CHECK(cudaFree(d_cand_inl_buf));
-    CUDA_CHECK(cudaFree(d_out_H));
-    CUDA_CHECK(cudaFree(d_out_inl_count));
-
-    return inl_count >= 4;
+    origin_x = static_cast<long long>(std::floor(min_x));
+    origin_y = static_cast<long long>(std::floor(min_y));
+    canvas_w = static_cast<int>(canvas_w_d);
+    canvas_h = static_cast<int>(canvas_h_d);
+    return true;
 }
 
-// Stage 6: Warp & Blend
+// -----------------------------------------------------------------------------
+// GIAI ĐOẠN 6: Warp & Blend (Hỗ trợ cả Planar và Cylindrical giống V0)
+// -----------------------------------------------------------------------------
 
 __device__ inline float sample_bilinear_dev(const uint8_t* __restrict__ img,
                                             int width, int height,
@@ -1063,23 +878,25 @@ static __global__ void warp_and_blend_kernel(const uint8_t* __restrict__ imgA, i
                                              uint8_t* __restrict__ out, int canvas_w, int canvas_h,
                                              long long origin_x, long long origin_y,
                                              const double* __restrict__ H_inv, int blend_mode,
-                                             bool cylindrical = false, double focal_px = 0.0,
-                                             double cx = 0.0, double cy = 0.0) {
+                                             bool cylindrical, double focal, double cx, double cy) {
     int dx = blockIdx.x * blockDim.x + threadIdx.x;
     int dy = blockIdx.y * blockDim.y + threadIdx.y;
     if (dx >= canvas_w || dy >= canvas_h) return;
 
-    double ax = static_cast<double>(origin_x + dx);
-    double ay = static_cast<double>(origin_y + dy);
     size_t out_idx = (static_cast<size_t>(dy) * canvas_w + dx) * 3;
 
+    double ax = static_cast<double>(origin_x + dx);
+    double ay = static_cast<double>(origin_y + dy);
+
     if (cylindrical) {
-        double theta = (ax - cx) / focal_px;
-        if (fabs(theta) >= 1.57079632679489661923) {
-            out[out_idx] = 0; out[out_idx + 1] = 0; out[out_idx + 2] = 0;
+        double theta = (ax - cx) / focal;
+        if (fabs(theta) >= 1.57079632679489661923) { // pi / 2
+            out[out_idx] = 0;
+            out[out_idx + 1] = 0;
+            out[out_idx + 2] = 0;
             return;
         }
-        ax = cx + focal_px * tan(theta);
+        ax = cx + focal * tan(theta);
         ay = cy + (ay - cy) / cos(theta);
     }
 
@@ -1114,10 +931,9 @@ static __global__ void warp_and_blend_kernel(const uint8_t* __restrict__ imgA, i
     for (int c = 0; c < 3; ++c) {
         float val = 0.0f;
         if (in_a) {
-            float pixA = cylindrical
-                ? sample_bilinear_dev(imgA, wA, hA, ax, ay, c)
-                : static_cast<float>(imgA[(static_cast<int>(ay) * wA + static_cast<int>(ax)) * 3 + c]);
-            val += wa * pixA;
+            val += wa * (cylindrical
+                         ? sample_bilinear_dev(imgA, wA, hA, ax, ay, c)
+                         : static_cast<float>(imgA[(static_cast<int>(ay) * wA + static_cast<int>(ax)) * 3 + c]));
         }
         if (in_b) {
             val += wb * sample_bilinear_dev(imgB, wB, hB, bx, by, c);
@@ -1126,7 +942,9 @@ static __global__ void warp_and_blend_kernel(const uint8_t* __restrict__ imgA, i
     }
 }
 
-// V2: Tiled Shared Memory kernels (Gauss & Sobel)
+// -----------------------------------------------------------------------------
+// TỐI ƯU V2: Tiled Shared Memory Kernels cho Gauss, Sobel và Hamming Matching
+// -----------------------------------------------------------------------------
 
 #define TILE_W 16
 #define TILE_H 16
@@ -1267,6 +1085,126 @@ static __global__ void sobel_tensor_tiled_kernel(const uint8_t* __restrict__ gra
     sxx[idx] = gx_val * gx_val;
     syy[idx] = gy_val * gy_val;
     sxy[idx] = gx_val * gy_val;
+}
+
+// -----------------------------------------------------------------------------
+// TỐI ƯU V2 CHO STAGE 4: Shared Memory Tiling cho All-Pairs Hamming Matching
+// Mỗi block (256 threads) nạp từng khối 256 descriptors của ảnh B vào Shared Memory
+// giúp cắt giảm 256 lần số lượt đọc Global Memory cho mảng descriptor B.
+// -----------------------------------------------------------------------------
+
+#define MATCH_TILE_SIZE 256
+
+static __global__ void match_hamming_tiled_kernel(const Descriptor* __restrict__ descA, int numA,
+                                                  const Descriptor* __restrict__ descB, int numB,
+                                                  int* __restrict__ best_idx_A,
+                                                  int* __restrict__ best_dist_A,
+                                                  float ratio_threshold) {
+    // Dùng mảng uint64_t thuần (trivial type) để tránh warning #20054-D của nvcc với __shared__
+    __shared__ uint64_t s_descB[MATCH_TILE_SIZE][4];
+
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    int tx = threadIdx.x;
+
+    Descriptor a;
+    if (i < numA) {
+        a = descA[i];
+    }
+
+    int first = 257;
+    int second = 257;
+    int best_j = -1;
+
+    for (int tile_base = 0; tile_base < numB; tile_base += MATCH_TILE_SIZE) {
+        int b_idx = tile_base + tx;
+        if (b_idx < numB) {
+            Descriptor tmp = descB[b_idx];
+            s_descB[tx][0] = tmp.words[0];
+            s_descB[tx][1] = tmp.words[1];
+            s_descB[tx][2] = tmp.words[2];
+            s_descB[tx][3] = tmp.words[3];
+        }
+        __syncthreads();
+
+        if (i < numA) {
+            int tile_limit = min(MATCH_TILE_SIZE, numB - tile_base);
+            for (int k = 0; k < tile_limit; ++k) {
+                int dist = __popcll(a.words[0] ^ s_descB[k][0]) +
+                           __popcll(a.words[1] ^ s_descB[k][1]) +
+                           __popcll(a.words[2] ^ s_descB[k][2]) +
+                           __popcll(a.words[3] ^ s_descB[k][3]);
+
+                if (dist < first) {
+                    second = first;
+                    first = dist;
+                    best_j = tile_base + k;
+                } else if (dist < second) {
+                    second = dist;
+                }
+            }
+        }
+        __syncthreads();
+    }
+
+    if (i < numA) {
+        if (first < ratio_threshold * static_cast<float>(second)) {
+            best_idx_A[i] = best_j;
+            best_dist_A[i] = first;
+        } else {
+            best_idx_A[i] = -1;
+            best_dist_A[i] = 257;
+        }
+    }
+}
+
+static __global__ void match_reverse_best_tiled_kernel(const Descriptor* __restrict__ descB, int numB,
+                                                       const Descriptor* __restrict__ descA, int numA,
+                                                       int* __restrict__ reverse_best_B) {
+    // Dùng mảng uint64_t thuần (trivial type) để tránh warning #20054-D của nvcc với __shared__
+    __shared__ uint64_t s_descA[MATCH_TILE_SIZE][4];
+
+    int j = blockIdx.x * blockDim.x + threadIdx.x;
+    int tx = threadIdx.x;
+
+    Descriptor b;
+    if (j < numB) {
+        b = descB[j];
+    }
+
+    int min_dist = 257;
+    int best_i = -1;
+
+    for (int tile_base = 0; tile_base < numA; tile_base += MATCH_TILE_SIZE) {
+        int a_idx = tile_base + tx;
+        if (a_idx < numA) {
+            Descriptor tmp = descA[a_idx];
+            s_descA[tx][0] = tmp.words[0];
+            s_descA[tx][1] = tmp.words[1];
+            s_descA[tx][2] = tmp.words[2];
+            s_descA[tx][3] = tmp.words[3];
+        }
+        __syncthreads();
+
+        if (j < numB) {
+            int tile_limit = min(MATCH_TILE_SIZE, numA - tile_base);
+            for (int k = 0; k < tile_limit; ++k) {
+                int dist = __popcll(b.words[0] ^ s_descA[k][0]) +
+                           __popcll(b.words[1] ^ s_descA[k][1]) +
+                           __popcll(b.words[2] ^ s_descA[k][2]) +
+                           __popcll(b.words[3] ^ s_descA[k][3]);
+
+                if (dist < min_dist) {
+                    min_dist = dist;
+                    best_i = tile_base + k;
+                }
+            }
+        }
+        __syncthreads();
+    }
+
+    if (j < numB) {
+        reverse_best_B[j] = best_i;
+    }
 }
 
 } // namespace tricore

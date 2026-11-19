@@ -280,7 +280,11 @@ struct StageTimes {
     std::string gpu_name        = "CPU";
 };
 
-// 7. Cấu trúc và hàm tiện ích trọng số Gauss & Mẫu nhị phân BRIEF (Hoàn toàn độc lập Translation Unit)
+// 7. Hằng số an toàn cho bộ đệm Canvas đầu ra
+constexpr double kMaxCanvasScale  = 8.0;
+constexpr double kMaxCanvasPixels = 100000000.0; // Giới hạn cứng 100 MP (~300 MB RGB8)
+
+// 8. Cấu trúc và hàm tiện ích trọng số Gauss & Mẫu nhị phân BRIEF (Hoàn toàn độc lập Translation Unit)
 
 struct GaussWeights5 {
     float w[5];

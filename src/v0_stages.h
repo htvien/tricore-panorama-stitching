@@ -56,6 +56,13 @@ double reproject_error(const Homography& H, const Keypoint& ptA, const Keypoint&
 bool dlt_4pt(const Keypoint ptsA[4], const Keypoint ptsB[4], Homography& H);
 
 /**
+ * @brief Hàm bổ trợ Giai đoạn 5: Giải hệ N điểm DLT chuẩn hóa Hartley (>= 4 điểm, dùng cho tinh chỉnh tập Inlier).
+ */
+bool fit_homography_inliers(const std::vector<Keypoint>& ptsA,
+                            const std::vector<Keypoint>& ptsB,
+                            Homography& H);
+
+/**
  * @brief Giai đoạn 5: Ước lượng ma trận homography bền vững bằng thuật toán RANSAC từ các cặp điểm so khớp.
  * Tìm ma trận biến đổi xạ ảnh H ánh xạ tọa độ từ ảnh B sang ảnh A.
  */

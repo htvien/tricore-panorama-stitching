@@ -235,6 +235,38 @@ def verify(ref_dir, test_dir, ref_name="V0", test_name="V1"):
     tier = "Tier A" if pct >= 99.0 else ("Tier B" if pct >= 90.0 else "FAIL")
     results.append(("Stage 5 (RANSAC Inliers)", "inlier overlap >= 95%", detail, tier))
 
+    # 8. Panorama Output (Stage 6)
+    pano_ref = ref_p / "panorama.png"
+    pano_test = test_p / "panorama.png"
+    if pano_ref.exists() and pano_test.exists():
+        try:
+            from PIL import Image
+            import numpy as np
+            arr_ref = np.asarray(Image.open(pano_ref).convert("RGB"), dtype=np.int32)
+            arr_test = np.asarray(Image.open(pano_test).convert("RGB"), dtype=np.int32)
+            if arr_ref.shape != arr_test.shape:
+                results.append(("Stage 6 (Panorama PNG)", "PSNR >= 45 dB", f"Shape mismatch {arr_ref.shape} vs {arr_test.shape}", "FAIL"))
+            else:
+                diff = np.abs(arr_ref - arr_test)
+                max_d = int(np.max(diff))
+                mae = float(np.mean(diff))
+                mse = float(np.mean(diff.astype(np.float64) ** 2))
+                psnr = float("inf") if mse == 0.0 else 10.0 * math.log10((255.0 ** 2) / mse)
+                within_1 = float(np.mean(diff <= 1)) * 100.0
+                if psnr >= 55.0 and within_1 >= 99.9:
+                    tier = "Tier A"
+                elif psnr >= 45.0 and mae <= 0.5:
+                    tier = "Tier B"
+                else:
+                    tier = "FAIL"
+                psnr_str = "inf" if math.isinf(psnr) else f"{psnr:.2f}dB"
+                results.append(("Stage 6 (Panorama PNG)", "PSNR>=55dB / |d|<=1",
+                                f"MaxDiff={max_d}, MAE={mae:.4f}, PSNR={psnr_str}, |d|<=1:{within_1:.2f}%", tier))
+        except ImportError:
+            m_diff, p_detail = compare_images_bin(load_bin(pano_ref), load_bin(pano_test))
+            p_tier = "Tier A" if (m_diff is not None and m_diff == 0) else "Tier B"
+            results.append(("Stage 6 (Panorama PNG)", "Binary check", p_detail, p_tier))
+
     # Print Report
     print("=" * 80)
     print(f" BÁO CÁO ĐỐI CHIẾU NHẤT QUÁN: {ref_name} (Tham chiếu) vs {test_name} (Kiểm thử)")

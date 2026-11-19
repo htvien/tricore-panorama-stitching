@@ -176,6 +176,13 @@ bool dlt_4pt(const Keypoint ptsA[4], const Keypoint ptsB[4], Homography& H) {
                           std::vector<Keypoint>(ptsB, ptsB + 4), H);
 }
 
+bool fit_homography_inliers(const std::vector<Keypoint>& ptsA,
+                            const std::vector<Keypoint>& ptsB,
+                            Homography& H) {
+    H = Homography::identity();
+    return fit_homography(ptsA, ptsB, H);
+}
+
 bool estimate_homography_ransac(const std::vector<Keypoint>& kptsA,
                                 const std::vector<Keypoint>& kptsB,
                                 const std::vector<Match>& matches,

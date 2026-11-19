@@ -438,12 +438,18 @@ int main(int argc, char** argv) {
     auto [s4_avg, s4_min, s4_max] = compute_stats([&](int i){ return run_times[i].stage4_matching_ms; });
     auto [s5_avg, s5_min, s5_max] = compute_stats([&](int i){ return run_times[i].stage5_homography_ms; });
     auto [s6_avg, s6_min, s6_max] = compute_stats([&](int i){ return run_times[i].stage6_warp_blend_ms; });
+    auto [kt_avg, kt_min, kt_max] = compute_stats([&](int i){ return run_times[i].kernel_total_ms; });
+    auto [h2d_avg, h2d_min, h2d_max] = compute_stats([&](int i){ return run_times[i].h2d_ms; });
+    auto [d2h_avg, d2h_min, d2h_max] = compute_stats([&](int i){ return run_times[i].d2h_ms; });
     auto [tr_avg, tr_min, tr_max] = compute_stats([&](int i){ return run_times[i].transfer_ms; });
     auto [tot_avg, tot_min, tot_max] = compute_stats([&](int i){ return run_times[i].total_ms; });
+
+    const std::string gpu_label = run_times.empty() ? "CPU" : run_times[0].gpu_name;
 
     // 5. In bảng kết quả tổng quan định dạng trực quan
     std::cout << "\n=======================================================================\n";
     std::cout << " BENCHMARK RESULTS SUMMARY: " << ver_info->name << " (" << ver_info->description << ")\n";
+    std::cout << " Device / GPU    : " << gpu_label << "\n";
     std::cout << " Input Resolution: " << imgA.width << "x" << imgA.height << " | Runs: " << num_runs << "\n";
     std::cout << "-----------------------------------------------------------------------\n";
     std::cout << std::left  << std::setw(28) << "Stage"
@@ -470,9 +476,13 @@ int main(int argc, char** argv) {
     print_row("Stage 4 (Matching)",      s4_avg, s4_min, s4_max);
     print_row("Stage 5 (RANSAC H)",      s5_avg, s5_min, s5_max);
     print_row("Stage 6 (Warp & Blend)",  s6_avg, s6_min, s6_max);
-    print_row("Transfers (Host <-> Dev)", tr_avg, tr_min, tr_max);
     std::cout << "-----------------------------------------------------------------------\n";
-    print_row("Total Computation",       tot_avg, tot_min, tot_max);
+    print_row("Total Kernel / Stage Time", kt_avg, kt_min, kt_max);
+    print_row("H2D Transfer (Host->Dev)",  h2d_avg, h2d_min, h2d_max);
+    print_row("D2H Transfer (Dev->Host)",  d2h_avg, d2h_min, d2h_max);
+    print_row("Transfers (Total H2D+D2H)", tr_avg, tr_min, tr_max);
+    std::cout << "-----------------------------------------------------------------------\n";
+    print_row("End-to-End Total Time",     tot_avg, tot_min, tot_max);
     std::cout << "=======================================================================\n";
 
     // 6. Lưu ảnh ghép toàn cảnh đầu ra (không tính vào thời gian benchmark)

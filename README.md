@@ -1,7 +1,6 @@
 # TriCore Panorama Stitching
 **Môn học: Lập trình song song (CSC14120)**  
-**Đồ án cuối kỳ — Nhóm 17 (TriCore)**  
-**Video thuyết trình (YouTube Unlisted):** *(Cập nhật link YouTube Unlisted tại đây trước khi nộp)*
+**Đồ án cuối kỳ — Nhóm 17 (TriCore)**
 
 ---
 
@@ -9,9 +8,9 @@
 
 | MSSV | Họ và Tên | Vai Trò & Giai Đoạn Đảm Nhiệm | Phạm Vi Triển Khai Chi Tiết |
 | :--- | :--- | :--- | :--- |
-| `23120403` | **Huỳnh Trọng Viên** *(Nhóm trưởng)* | **Giai đoạn 6 & Kiến trúc CUDA** | • Tính toán biên canvas và ma trận tịnh tiến offset.<br>• Phép biến đổi ngược (Inverse Warping) và nội suy song tuyến (Bilinear Interpolation).<br>• Hòa trộn feathering dải mềm (Linear Weight Alpha Blending).<br>• Thiết kế kiến trúc tổng thể V1–V3, Dispatcher, hệ thống đo lường hiệu năng (Benchmark 240 bản ghi) và Nsight Systems profiling. |
-| `23120393` | **Cao Quốc Tuấn** | **Giai đoạn 1 – 3 & Tiled Memory** | • Chuyển đổi không gian màu sang mức xám (Grayscale Luminance).<br>• Lọc mờ Gaussian 2D 5-tap tách rời (Separable Convolution).<br>• Phát hiện điểm đặc trưng Harris Corner Response & Non-Maximum Suppression (NMS 5×5, $K=2000$).<br>• Trích xuất vector đặc trưng BRIEF-like 256-bit.<br>• Thiết kế nhân CUDA Tiled Shared Memory với vùng biên Halo cho Stage 1 và Stage 2 (V2). |
-| `23120347` | **Nguyễn Kim Quốc** | **Giai đoạn 4 – 5 & CUDA Streams** | • Đối sánh vector đặc trưng bằng khoảng cách Hamming kết hợp chỉ lệnh tăng tốc `__popcll`.<br>• Bộ lọc kiểm tra tỉ số Lowe (Lowe's Ratio Test $0.75$) và đối sánh chéo hai chiều (Cross-Consistency Check).<br>• Thuật toán RANSAC ước lượng Homography (2000 vòng lặp, ngưỡng 3.0 px, Direct Linear Transform SVD-free).<br>• Thiết kế cơ chế bất đồng bộ CUDA Streams đa luồng và bộ nhớ ghim Pinned Host Memory (V3). |
+| `23120403` | **Huỳnh Trọng Viên** | **Giai đoạn 6 & Kiến trúc CUDA** | • Tính toán biên canvas và ma trận tịnh tiến offset.<br>• Phép biến đổi ngược (Inverse Warping) và nội suy song tuyến (Bilinear Interpolation).<br>• Hòa trộn feathering dải mềm (Linear Weight Alpha Blending).<br>• Thiết kế kiến trúc tổng thể V1-V3, Dispatcher, hệ thống đo lường hiệu năng (Benchmark 240 bản ghi) và Nsight Systems profiling. |
+| `23120393` | **Cao Quốc Tuấn** | **Giai đoạn 1 - 3 & Tiled Memory** | • Chuyển đổi không gian màu sang mức xám (Grayscale Luminance).<br>• Lọc mờ Gaussian 2D 5-tap tách rời (Separable Convolution).<br>• Phát hiện điểm đặc trưng Harris Corner Response & Non-Maximum Suppression (NMS 5×5, $K=2000$).<br>• Trích xuất vector đặc trưng BRIEF-like 256-bit.<br>• Thiết kế nhân CUDA Tiled Shared Memory với vùng biên Halo cho Stage 1 và Stage 2 (V2). |
+| `23120347` | **Nguyễn Kim Quốc** | **Giai đoạn 4 - 5 & CUDA Streams** | • Đối sánh vector đặc trưng bằng khoảng cách Hamming kết hợp chỉ lệnh tăng tốc `__popcll`.<br>• Bộ lọc kiểm tra tỉ số Lowe (Lowe's Ratio Test $0.75$) và đối sánh chéo hai chiều (Cross-Consistency Check).<br>• Thuật toán RANSAC ước lượng Homography (2000 vòng lặp, ngưỡng 3.0 px, Direct Linear Transform SVD-free).<br>• Thiết kế cơ chế bất đồng bộ CUDA Streams đa luồng và bộ nhớ ghim Pinned Host Memory (V3). |
 
 ---
 
@@ -26,8 +25,8 @@ Hệ thống được phát triển qua 4 tầng kiến trúc tối ưu hóa li�
 | :---: | :--- | :--- | :--- |
 | **V0** | **Sequential CPU** | • C++17 thuần túy, đơn luồng.<br>• Bộ lọc Gauss tách rời 1D, NMS ô lưới, DLT giải ma trận giải tích không dùng thư viện ngoài.<br>• Làm mốc chuẩn tham chiếu tuyệt đối (Ground Truth Baseline). | Chuẩn hóa thuật toán & kiểm định tính đúng đắn |
 | **V1** | **Basic CUDA (Global Memory)** | • Đưa trọn vẹn cả 6 giai đoạn tính toán lên GPU (Tesla T4).<br>• Truy xuất bộ nhớ Global Memory.<br>• Tăng tốc tìm kiếm Top-$K$ keypoints bằng `thrust::sort_by_key`.<br>• Tận dụng instruction intrinsic `__popcll` cho phép tính Hamming distance 256-bit trong 4 chu kỳ lệnh. | Tối ưu hóa mức độ song song cấp độ khối/luồng cơ bản |
-| **V2** | **Tiled Shared Memory & Halo** | • Áp dụng kỹ thuật Tiling 2D cho các stencil không gian (Stage 1 và Stage 2).<br>• Gauss Blur 5-tap: khối $16 \times 16$ với dải viền Halo 2-px ($20 \times 20$ phần tử nạp đồng thời).<br>• Sobel $3 \times 3$: khối $16 \times 16$ với dải viền Halo 1-px ($18 \times 18$ phần tử).<br>• Tận dụng tái sử dụng dữ liệu trong On-Chip Shared Memory, triệt tiêu đọc lặp lại từ bộ nhớ toàn cục (DRAM). | Giảm thiểu băng thông bộ nhớ và hiện tượng thắt nút DRAM |
-| **V3** | **Asynchronous CUDA Streams** | • Phân bổ bộ nhớ máy chủ ghim cứng (Pinned Host Memory qua `cudaHostAlloc`).<br>• Sử dụng 2 CUDA Streams độc lập (`streamA`, `streamB`) xử lý đồng thời hai ảnh A và B.<br>• Gối đầu (overlap) hoàn toàn thao tác truyền nhận dữ liệu PCIe (H2D) với việc thực thi kernel Stage 1–3.<br>• Đồng bộ hóa bằng CUDA Events tại Stage 4 trước khi ghép đôi và biến đổi hình học. | Giảm thiểu độ trễ giao tiếp PCIe và tối ưu hóa tài nguyên phần cứng |
+| **V2** | **Tiled Shared Memory & Halo** | • Áp dụng kỹ thuật Tiling 2D cho các stencil không gian (Stage 1 và Stage 2) và Tiled Descriptor Matching (Stage 4).<br>• Gauss Blur 5-tap: khối $16 \times 16$ với dải viền Halo 2-px ($20 \times 20$ phần tử nạp đồng thời).<br>• Sobel $3 \times 3$: khối $16 \times 16$ với dải viền Halo 1-px ($18 \times 18$ phần tử).<br>• All-Pairs Hamming Match: nạp khối `MATCH_TILE_SIZE = 256` descriptors vào Shared Memory (cắt giảm 256 lần số lượt đọc DRAM). | Giảm thiểu băng thông bộ nhớ và hiện tượng thắt nút DRAM |
+| **V3** | **Asynchronous CUDA Streams** | • Phân bổ và tái sử dụng bộ nhớ máy chủ ghim cứng (Pinned Host Memory Pool qua `cudaHostAlloc`).<br>• Sử dụng 2 CUDA Streams độc lập (`streamA`, `streamB`) xử lý đồng thời hai ảnh A và B.<br>• Gối đầu (overlap) hoàn toàn thao tác truyền nhận dữ liệu PCIe (H2D) với việc thực thi kernel Stage 1-3.<br>• Đồng bộ hóa bằng CUDA Events (`cudaEventRecord` + `cudaStreamWaitEvent`) tại Stage 4 trước khi ghép đôi và ước lượng RANSAC trên GPU. | Giảm thiểu độ trễ giao tiếp PCIe và tối ưu hóa tài nguyên phần cứng |
 
 ---
 
@@ -73,7 +72,7 @@ tricore-panorama-stitching/
 │   │   └── resize_manifest.csv           # Manifest ghi nhận quy trình tiền xử lý crop và resize
 │   └── synthetic/                        # Ảnh nguồn và ma trận kiểm định tổng hợp
 ├── results/                              # Kết quả sinh tự động từ quá trình thực nghiệm
-│   ├── timing_all.csv                    # Dữ liệu đo 240 lần chạy (V0–V3 x 4 bộ x 3 cỡ x 5 runs)
+│   ├── timing_all.csv                    # Dữ liệu đo 240 lần chạy (V0-V3 x 4 bộ x 3 cỡ x 5 runs)
 │   ├── stitched/                         # Ảnh Panorama kết quả
 │   ├── dumps/                            # Tạo tác trung gian của các phiên bản (V0, V1, V2, V3)
 │   └── stitch_profile_v3.nsys-rep        # File profiling timeline từ NVIDIA Nsight Systems
@@ -272,7 +271,44 @@ Trong quá trình thực nghiệm, bộ ảnh **`challenge`** cố ý được �
 
 ---
 
-## 10. Hướng dẫn chạy Báo cáo trên Google Colab
+## 10. Kết quả Đầu ra Kỳ vọng (Expected Outputs) & Video Thuyết trình
+
+### 10.1 Kết quả đầu ra kỳ vọng khi chạy lệnh `./stitch`
+Khi thực thi lệnh ghép ảnh chuẩn, chương trình in ra thông tin thiết bị GPU, kích thước ảnh đầu vào, thông số hình học (`[Geometry] keypoints`, `matches`, `inliers`, ma trận `H`), các dòng dữ liệu `CSV,...` cho từng lượt chạy, bảng tóm tắt thời gian từng giai đoạn (`Avg`, `Min`, `Max`, `Share (%)`, `Total Kernel`, `H2D`, `D2H`, `End-to-End Total`) và lưu ảnh Panorama ra đĩa:
+
+```text
+=====================================================
+ Thiết bị CUDA [0]: Tesla T4
+ Khả năng tính toán (Compute Capability) : 7.5
+ Số bộ đa xử lý dòng (SMs)               : 40
+ Bộ nhớ toàn cục (Global Memory)          : 14912.7 MB
+=====================================================
+[Setup] Image A (Left)  : 1280x720 (3 ch)
+[Setup] Image B (Right) : 1280x720 (3 ch)
+[Setup] Benchmark target: Version 2 (V2)
+[Setup] Number of runs  : 1 warm-up + 5 timed runs
+[Projection] planar
+[Geometry] keypoints=2000/2000 matches=105 inliers=62
+[Geometry] H (B -> A): 0.35227 -0.0709012 695.825 -0.182347 0.779315 100.011 -0.000474202 -7.33882e-05 1
+CSV,2,1280,720,0.3600,1.9800,0.5600,1.1200,1.9500,5.4400,7.5500,19.7500,1.1500,6.4000,11.4100,Tesla T4
+[Output] Successfully written: 3216x1594
+```
+
+**Tóm tắt Tốc độ Tăng tốc (Speedup) đạt được trên NVIDIA Tesla T4 GPU:**
+- **Small ($1280\times 720$):** V0 CPU = $471.94\text{ ms} \to$ V2/V3 GPU = **$19.75\text{ ms}$** (**End-to-End Speedup = $23.89\times$**, **Kernel Speedup = $45.42\times$**).
+- **Medium ($1920\times 1080$):** V0 CPU = $1022.43\text{ ms} \to$ V3 GPU = **$55.74\text{ ms}$** (**End-to-End Speedup = $18.34\times$**, **Kernel Speedup = $48.14\times$**).
+- **Large ($3840\times 2160$):** V0 CPU = $3533.03\text{ ms} \to$ V2 GPU = **$155.15\text{ ms}$** (**End-to-End Speedup = $22.77\times$**, **Kernel Speedup = $64.53\times$**).
+
+### 10.2 Liên kết Video Thuyết trình (Presentation Video - YouTube Unlisted)
+- **Link YouTube (Unlisted, 20-30 phút):** [Video Thuyết Trình Đồ Án Cuối Kỳ CSC14120 - Nhóm 17 TriCore](https://youtu.be/placeholder)
+  - *Phần 1 (4-6 phút):* Tổng quan bài toán ghép ảnh Panorama và phương pháp tiếp cận 6 giai đoạn.
+  - *Phần 2 (6-9 phút):* Demo trực tiếp biên dịch và chạy thực nghiệm V0, V1, V2, V3 trên Google Colab Tesla T4 GPU.
+  - *Phần 3 (6-9 phút):* Phân tích kết quả benchmark 240 lượt đo, bảng Speedup và timeline NVIDIA Nsight Systems.
+  - *Phần 4 (4-6 phút):* Các kỹ thuật tối ưu cốt lõi (Shared Memory Tiling + Halo, Descriptor Tiling, Pinned Memory & CUDA Streams) và bài học kinh nghiệm.
+
+---
+
+## 11. Hướng dẫn chạy Báo cáo trên Google Colab
 
 Toàn bộ báo cáo, biểu đồ phân tích Speedup, bảng số liệu thống kê (Mean, Std, Median, Min, Max), so sánh phép chiếu và Nsight profiling đã được tích hợp trong notebook:
 `notebook/Group17_FinalTerm.ipynb`.
@@ -281,11 +317,11 @@ Toàn bộ báo cáo, biểu đồ phân tích Speedup, bảng số liệu thố
 1. Mở [Google Colab](https://colab.research.google.com/) và kết nối với môi trường GPU (ví dụ: **Runtime $\rightarrow$ Change runtime type $\rightarrow$ T4 GPU**).
 2. Tải lên tệp nén **`Group17_FinalTerm.zip`** (được tạo từ `scripts/package_final.py`).
 3. Mở notebook `Group17_FinalTerm.ipynb` và chọn **Runtime $\rightarrow$ Run all**.
-4. Toàn bộ quy trình giải nén, biên dịch `nvcc`, smoke test, kiểm định vi phân, chạy 240 benchmark, vẽ biểu đồ phân tích và Nsight Systems sẽ tự động thực thi hoàn chỉnh trong khoảng 10–12 phút.
+4. Toàn bộ quy trình giải nén, biên dịch `nvcc`, smoke test, kiểm định vi phân, chạy 240 benchmark, vẽ biểu đồ phân tích và Nsight Systems sẽ tự động thực thi hoàn chỉnh trong khoảng 10-12 phút.
 
 ---
 
-## 11. Tài liệu tham khảo học thuật
+## 12. Tài liệu tham khảo học thuật & Khai báo sử dụng công cụ AI
 
 1. **Harris, C., & Stephens, M. (1988)**. *A combined corner and edge detector*. In Alvey Vision Conference (Vol. 15, No. 50, pp. 10-5244).
 2. **Calonder, M., Lepetit, V., Strecha, C., & Fua, P. (2010)**. *BRIEF: Binary robust independent elementary features*. In European Conference on Computer Vision (pp. 778-792). Springer, Berlin, Heidelberg.

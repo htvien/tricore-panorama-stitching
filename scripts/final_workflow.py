@@ -20,7 +20,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 
 TIMING_COLUMNS = [
-    'version', 'width', 'height',
+    'site', 'run', 'version', 'width', 'height',
     'stage1_ms', 'stage2_ms', 'stage3_ms', 'stage4_ms', 'stage5_ms', 'stage6_ms',
     'transfer_ms', 'total_ms', 'h2d_ms', 'd2h_ms', 'kernel_total_ms', 'gpu_name'
 ]
@@ -293,10 +293,12 @@ def benchmark_all(binary, is_nvcc, runs=5):
                     print("!" * 70 + "\n")
                     continue
 
+                run_idx = 0
                 for line in res.stdout.splitlines():
                     if line.startswith('CSV,'):
+                        run_idx += 1
                         parts = line.split(',')[1:]
-                        timing_rows.append(parts)
+                        timing_rows.append([site, run_idx, *parts])
 
     with open(timing_file, 'w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
@@ -356,9 +358,20 @@ def profile_nsys(version=3, sample_left="data/benchmark/bedroom_left_1280.jpg",
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description="TriCore Final Project Build, Verify, Benchmark & Profile Workflow")
+    parser.add_argument("--build-only", action="store_true", help="Only build binaries and run regression tests")
+    parser.add_argument("--verify-only", action="store_true", help="Build and run version parity verification")
+    parser.add_argument("--runs", type=int, default=5, help="Number of timed benchmark runs per configuration")
+    args = parser.parse_args()
+
     binary, is_nvcc = build()
+    if args.build_only:
+        return
     verify_all_versions(binary, is_nvcc)
-    benchmark_all(binary, is_nvcc, runs=5)
+    if args.verify_only:
+        return
+    benchmark_all(binary, is_nvcc, runs=args.runs)
     print("\n" + "=" * 70)
     print(" TOÀN BỘ QUY TRÌNH BUILD, VERIFY VÀ BENCHMARK ĐÃ HOÀN TẤT THÀNH CÔNG!")
     print("=" * 70)

@@ -51,7 +51,8 @@ def package():
                 entries.append((path, path.relative_to(ROOT).as_posix()))
 
     # 4. Tập tin cấu hình gốc
-    for name in ['README.md', 'Makefile', 'requirements.txt', 'FINAL_PROJECT_PLAN.md', 'data/README.md']:
+    for name in ['README.md', 'Makefile', 'requirements.txt', 'FINAL_PROJECT_PLAN.md',
+                 'Final_Project_Requirements.md', 'data/README.md']:
         path = ROOT / name
         if path.is_file():
             entries.append((path, name))

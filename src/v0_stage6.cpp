@@ -26,9 +26,7 @@ namespace tricore {
 namespace {
 
 // Canvas hợp lý không thể lớn hơn nhiều so với hai ảnh đặt cạnh nhau;
-// vượt ngưỡng này coi như homography bị lỗi.
-constexpr double kMaxCanvasScale = 8.0;
-constexpr double kMaxCanvasPixels = 100000000.0; // Giới hạn cứng cấp phát bộ nhớ canvas: 300 MB RGB
+// vượt ngưỡng này coi như homography bị lỗi (sử dụng hằng số kMaxCanvasScale & kMaxCanvasPixels từ common.h).
 
 // Truy cập ma trận homography
 // GIẢ ĐỊNH: Homography lưu 9 phần tử theo hàng trong thành viên h[9] (H[r][c] = h[3*r + c]).
