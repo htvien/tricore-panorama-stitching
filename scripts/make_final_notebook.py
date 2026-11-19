@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """
 scripts/make_final_notebook.py — Sinh notebook Group17_FinalTerm.ipynb chi tiết,
 triển khai đầy đủ V0, V1, V2, V3 CUDA theo đúng 10 mục bắt buộc của Final_Project_Requirements.md (Mục 5.2)
@@ -57,7 +57,7 @@ cells.append(make_cell("markdown", r"""# BÁO CÁO CUỐI KỲ: Ghép ảnh Pano
 |---|---|
 | **Môn học** | Lập trình song song (CSC14120) - Trường ĐH Khoa học Tự nhiên, ĐHQG-HCM |
 | **Nhóm** | Nhóm 17 – TriCore |
-| **Thành viên** | Huỳnh Trọng Viên (`23120403`), Cao Quốc Tuấn (`23120393`), Nguyễn Kim Quốc (`23120347`) |
+| **Thành viên** | Huỳnh Trọng Viên (`23120403`), Cao Quốc Tuấn (`23120390`), Nguyễn Kim Quốc (`23120347`) |
 | **Phiên bản hoàn thiện** | **V0** (CPU tuần tự), **V1** (CUDA cơ bản), **V2** (Shared Memory Tiling), **V3** (CUDA Streams & Pinned Memory) |
 | **Phần cứng thực nghiệm** | **NVIDIA Tesla T4 GPU** (Compute Capability 7.5, 40 SMs, 15 GB GDDR6) & Intel Xeon CPU @ 2.00GHz |
 | **Mã nguồn** | [github.com/htvien/tricore-panorama-stitching](https://github.com/htvien/tricore-panorama-stitching.git) |
@@ -76,14 +76,14 @@ cells.append(make_cell("markdown", r"""## 1. Thông tin nhóm và bảng phân c
 
 ### 1.1 Danh sách thành viên
 - **Huỳnh Trọng Viên** — MSSV: `23120403` (Trưởng nhóm): Phụ trách Stage 6 (Biến đổi ngược Warp & Hòa trộn Feathering), hạ tầng CLI, bộ đo thời gian GPU Events (`StageTimer`), điều phối pipeline V1/V2/V3 và tích hợp báo cáo.
-- **Cao Quốc Tuấn** — MSSV: `23120393`: Phụ trách Stage 1 (Chuyển mức xám & Làm mờ Gauss khả tách) và Stage 2 (Phát hiện góc Harris, NMS 5×5, Top-K 2000 điểm đặc trưng với khóa 64-bit tất định).
+- **Cao Quốc Tuấn** — MSSV: `23120390`: Phụ trách Stage 1 (Chuyển mức xám & Làm mờ Gauss khả tách) và Stage 2 (Phát hiện góc Harris, NMS 5×5, Top-K 2000 điểm đặc trưng với khóa 64-bit tất định).
 - **Nguyễn Kim Quốc** — MSSV: `23120347`: Phụ trách Stage 3 (Mô tả BRIEF-256), Stage 4 (So khớp khoảng cách Hamming với `__popcll`, kiểm định tỉ số Lowe, Cross-check) và Stage 5 (Ước lượng Homography RANSAC, DLT 4 điểm chuẩn hóa Hartley + Jacobi 9×9 trên GPU).
 
 ### 1.2 Bảng phân công & Tỉ lệ đóng góp theo Giai đoạn & Phiên bản (By Stage & By Version)
 | Thành viên | MSSV | Giai đoạn phụ trách chính | V0 (Sequential CPU) | V1 (Basic CUDA) | V2 (Shared Memory Tiling) | V3 (Streams & Pinned Memory) | Tỉ lệ (%) |
 |---|:---:|---|---|---|---|---|---:|
 | **Huỳnh Trọng Viên** | `23120403` | Stage 6 & Hạ tầng Pipeline | 100% Stage 6 CPU, CLI, `std::chrono` timer | Kernel Stage 6 (`warp_and_blend_kernel`), `StageTimer` CUDA events | Tối ưu hóa truy cập kết hợp (coalesced memory) Stage 6 | Pinned Host Memory Pool (`cudaHostAlloc`), 2-Stream async orchestration | **33.3%** |
-| **Cao Quốc Tuấn** | `23120393` | Stage 1 & Stage 2 | 100% Stage 1 & 2 CPU, lọc Gauss tách rời, Harris NMS | Kernels Stage 1 & 2 Global Memory, Top-K 64-bit sort key | Shared memory tile $16\times16$ + halo cho Gauss ($20\times20$) & Sobel ($18\times18$) | Phân luồng song song `streamA` / `streamB` cho Stage 1 & Stage 2 | **33.3%** |
+| **Cao Quốc Tuấn** | `23120390` | Stage 1 & Stage 2 | 100% Stage 1 & 2 CPU, lọc Gauss tách rời, Harris NMS | Kernels Stage 1 & 2 Global Memory, Top-K 64-bit sort key | Shared memory tile $16\times16$ + halo cho Gauss ($20\times20$) & Sobel ($18\times18$) | Phân luồng song song `streamA` / `streamB` cho Stage 1 & Stage 2 | **33.3%** |
 | **Nguyễn Kim Quốc** | `23120347` | Stage 3, Stage 4 & Stage 5 | 100% Stage 3, 4, 5 CPU (BRIEF, Hamming, DLT/RANSAC) | Kernels BRIEF, Hamming `__popcll`, GPU RANSAC 2000 hypotheses | Shared memory descriptor tiling (`MATCH_TILE_SIZE=256`) cho Stage 4 | Phân luồng song song `streamA` / `streamB` cho Stage 3 & đồng bộ Event | **33.3%** |
 """))
 

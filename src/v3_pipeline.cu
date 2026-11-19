@@ -38,31 +38,139 @@ namespace tricore {
 
 #if TRICORE_CUDA_AVAILABLE
 /**
- * @brief Bộ nhớ đệm khóa trang (Pinned Host Memory Pool) được tái sử dụng giữa các lần chạy
- *        để triệt tiêu chi phí hệ thống (OS page-locking syscall overhead) trong vòng lặp benchmark.
+ * @brief RAII guard để khóa trang trực tiếp (Zero-Copy Pinning) trên vùng nhớ std::vector sẵn có
+ *        bằng cudaHostRegister, loại bỏ hoàn toàn bước std::memcpy trung gian trên CPU.
  */
-struct PinnedHostCache {
-    uint8_t* ptrA = nullptr;
-    uint8_t* ptrB = nullptr;
-    size_t capA = 0;
-    size_t capB = 0;
+struct HostPinGuard {
+    void* ptr = nullptr;
+    bool registered = false;
 
-    void ensure(size_t reqA, size_t reqB) {
-        if (reqA > capA) {
-            if (ptrA) cudaFreeHost(ptrA);
-            CUDA_CHECK(cudaHostAlloc(&ptrA, reqA, cudaHostAllocDefault));
-            capA = reqA;
-        }
-        if (reqB > capB) {
-            if (ptrB) cudaFreeHost(ptrB);
-            CUDA_CHECK(cudaHostAlloc(&ptrB, reqB, cudaHostAllocDefault));
-            capB = reqB;
+    void pin(const void* p, size_t bytes) {
+        if (!p || bytes == 0) return;
+        cudaError_t err = cudaHostRegister(const_cast<void*>(p), bytes, cudaHostRegisterDefault);
+        if (err == cudaSuccess) {
+            ptr = const_cast<void*>(p);
+            registered = true;
+        } else {
+            cudaGetLastError();
         }
     }
 
-    ~PinnedHostCache() {
-        if (ptrA) cudaFreeHost(ptrA);
-        if (ptrB) cudaFreeHost(ptrB);
+    void unpin() {
+        if (registered && ptr) {
+            cudaHostUnregister(ptr);
+            registered = false;
+            ptr = nullptr;
+        }
+    }
+
+    ~HostPinGuard() { unpin(); }
+};
+
+/**
+ * @brief Pool tài nguyên GPU & Streams tái sử dụng cho V3 (giảm overhead cudaMalloc/cudaStreamCreate).
+ */
+struct V3ResourcePool {
+    cudaStream_t streamA = nullptr;
+    cudaStream_t streamB = nullptr;
+    cudaEvent_t ev_s3_B_done = nullptr;
+
+    int2* d_pattern = nullptr;
+    uint8_t *d_imgA = nullptr, *d_imgB = nullptr;
+    uint8_t *d_grayA = nullptr, *d_grayB = nullptr;
+    uint8_t *d_blurA = nullptr, *d_blurB = nullptr;
+    float *d_tempA = nullptr, *d_tempB = nullptr;
+    float *d_sxxA = nullptr, *d_syyA = nullptr, *d_sxyA = nullptr;
+    float *d_sxxB = nullptr, *d_syyB = nullptr, *d_sxyB = nullptr;
+    float *d_respA = nullptr, *d_respB = nullptr;
+    uint64_t *d_keysA = nullptr, *d_keysB = nullptr;
+    Keypoint *d_candsA = nullptr, *d_candsB = nullptr;
+    int *d_countA = nullptr, *d_countB = nullptr;
+    Keypoint *d_kptsA = nullptr, *d_kptsB = nullptr;
+    Descriptor *d_descA = nullptr, *d_descB = nullptr;
+    int *d_best_idx = nullptr, *d_best_dist = nullptr, *d_rev_best = nullptr;
+    double *d_H_inv = nullptr;
+    uint8_t *d_canvas = nullptr;
+
+    size_t cap_imgA = 0, cap_imgB = 0;
+    size_t cap_grayA = 0, cap_grayB = 0;
+    size_t cap_blurA = 0, cap_blurB = 0;
+    size_t cap_tempA = 0, cap_tempB = 0;
+    size_t cap_sxxA = 0, cap_syyA = 0, cap_sxyA = 0;
+    size_t cap_sxxB = 0, cap_syyB = 0, cap_sxyB = 0;
+    size_t cap_respA = 0, cap_respB = 0;
+    size_t cap_keysA = 0, cap_keysB = 0;
+    size_t cap_candsA = 0, cap_candsB = 0;
+    size_t cap_kptsA = 0, cap_kptsB = 0;
+    size_t cap_descA = 0, cap_descB = 0;
+    size_t cap_best_idx = 0, cap_best_dist = 0, cap_rev_best = 0;
+    size_t cap_canvas = 0;
+    int cached_patch_size = -1;
+
+    template <typename T>
+    void ensure_buf(T*& ptr, size_t& cap_bytes, size_t req_bytes) {
+        if (req_bytes > cap_bytes) {
+            if (ptr) cudaFree(ptr);
+            ptr = nullptr;
+            CUDA_CHECK(cudaMalloc(&ptr, req_bytes));
+            cap_bytes = req_bytes;
+        }
+    }
+
+    void ensure_init() {
+        if (!streamA) CUDA_CHECK(cudaStreamCreate(&streamA));
+        if (!streamB) CUDA_CHECK(cudaStreamCreate(&streamB));
+        if (!ev_s3_B_done) CUDA_CHECK(cudaEventCreateWithFlags(&ev_s3_B_done, cudaEventDisableTiming));
+        if (!d_pattern) CUDA_CHECK(cudaMalloc(&d_pattern, 512 * sizeof(int2)));
+        if (!d_countA) CUDA_CHECK(cudaMalloc(&d_countA, sizeof(int)));
+        if (!d_countB) CUDA_CHECK(cudaMalloc(&d_countB, sizeof(int)));
+        if (!d_H_inv) CUDA_CHECK(cudaMalloc(&d_H_inv, 9 * sizeof(double)));
+    }
+
+    void ensure_pattern(int patch_size) {
+        if (cached_patch_size != patch_size) {
+            auto h_pattern = generate_brief_pattern(patch_size);
+            CUDA_CHECK(cudaMemcpy(d_pattern, h_pattern.data(), 512 * sizeof(int2), cudaMemcpyHostToDevice));
+            cached_patch_size = patch_size;
+        }
+    }
+
+    ~V3ResourcePool() {
+        if (ev_s3_B_done) cudaEventDestroy(ev_s3_B_done);
+        if (streamA) cudaStreamDestroy(streamA);
+        if (streamB) cudaStreamDestroy(streamB);
+        if (d_pattern) cudaFree(d_pattern);
+        if (d_imgA) cudaFree(d_imgA);
+        if (d_imgB) cudaFree(d_imgB);
+        if (d_grayA) cudaFree(d_grayA);
+        if (d_grayB) cudaFree(d_grayB);
+        if (d_blurA) cudaFree(d_blurA);
+        if (d_blurB) cudaFree(d_blurB);
+        if (d_tempA) cudaFree(d_tempA);
+        if (d_tempB) cudaFree(d_tempB);
+        if (d_sxxA) cudaFree(d_sxxA);
+        if (d_syyA) cudaFree(d_syyA);
+        if (d_sxyA) cudaFree(d_sxyA);
+        if (d_sxxB) cudaFree(d_sxxB);
+        if (d_syyB) cudaFree(d_syyB);
+        if (d_sxyB) cudaFree(d_sxyB);
+        if (d_respA) cudaFree(d_respA);
+        if (d_respB) cudaFree(d_respB);
+        if (d_keysA) cudaFree(d_keysA);
+        if (d_keysB) cudaFree(d_keysB);
+        if (d_candsA) cudaFree(d_candsA);
+        if (d_candsB) cudaFree(d_candsB);
+        if (d_countA) cudaFree(d_countA);
+        if (d_countB) cudaFree(d_countB);
+        if (d_kptsA) cudaFree(d_kptsA);
+        if (d_kptsB) cudaFree(d_kptsB);
+        if (d_descA) cudaFree(d_descA);
+        if (d_descB) cudaFree(d_descB);
+        if (d_best_idx) cudaFree(d_best_idx);
+        if (d_best_dist) cudaFree(d_best_dist);
+        if (d_rev_best) cudaFree(d_rev_best);
+        if (d_H_inv) cudaFree(d_H_inv);
+        if (d_canvas) cudaFree(d_canvas);
     }
 };
 #endif
@@ -91,130 +199,78 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
     size_t sizeA = static_cast<size_t>(A.width) * A.height;
     size_t sizeB = static_cast<size_t>(B.width) * B.height;
 
-    static PinnedHostCache pinned_cache;
-    pinned_cache.ensure(sizeA * 3, sizeB * 3);
-    uint8_t* pinned_A = pinned_cache.ptrA;
-    uint8_t* pinned_B = pinned_cache.ptrB;
-    std::memcpy(pinned_A, A.data.data(), sizeA * 3);
-    std::memcpy(pinned_B, B.data.data(), sizeB * 3);
+    static V3ResourcePool pool;
+    pool.ensure_init();
 
     CUDA_CHECK(cudaDeviceSynchronize());
     auto total_start = std::chrono::high_resolution_clock::now();
 
-    // Khởi tạo 2 CUDA Streams độc lập để xử lý song song ảnh A và ảnh B
-    cudaStream_t streamA = nullptr, streamB = nullptr;
-    CUDA_CHECK(cudaStreamCreate(&streamA));
-    CUDA_CHECK(cudaStreamCreate(&streamB));
+    HostPinGuard pinA, pinB, pinOut;
+    pinA.pin(A.data.data(), sizeA * A.channels);
+    if (B.data.data() != A.data.data()) {
+        pinB.pin(B.data.data(), sizeB * B.channels);
+    }
 
-    cudaEvent_t ev_h2d_B_done = nullptr;
-    cudaEvent_t ev_s1_B_done  = nullptr;
-    cudaEvent_t ev_s2_B_done  = nullptr;
-    cudaEvent_t ev_s3_B_done  = nullptr;
-    CUDA_CHECK(cudaEventCreate(&ev_h2d_B_done));
-    CUDA_CHECK(cudaEventCreate(&ev_s1_B_done));
-    CUDA_CHECK(cudaEventCreate(&ev_s2_B_done));
-    CUDA_CHECK(cudaEventCreate(&ev_s3_B_done));
+    cudaStream_t streamA = pool.streamA;
+    cudaStream_t streamB = pool.streamB;
 
     StageTimer timer;
 
     GaussWeights5 gw = compute_gauss_weights(params.blur_sigma);
-    int2* d_pattern = nullptr;
-    CUDA_CHECK(cudaMalloc(&d_pattern, 512 * sizeof(int2)));
-    auto h_pattern = generate_brief_pattern(params.patch_size);
-    CUDA_CHECK(cudaMemcpyAsync(d_pattern, h_pattern.data(), 512 * sizeof(int2), cudaMemcpyHostToDevice, streamA));
-    CUDA_CHECK(cudaStreamSynchronize(streamA)); // Đảm bảo pattern sẵn sàng cho cả 2 streams
-
-    uint8_t *d_imgA = nullptr, *d_imgB = nullptr;
-    uint8_t *d_grayA = nullptr, *d_grayB = nullptr;
-    uint8_t *d_blurA = nullptr, *d_blurB = nullptr;
-    float *d_tempA = nullptr, *d_tempB = nullptr;
-    float *d_sxxA = nullptr, *d_syyA = nullptr, *d_sxyA = nullptr;
-    float *d_sxxB = nullptr, *d_syyB = nullptr, *d_sxyB = nullptr;
-    float *d_respA = nullptr, *d_respB = nullptr;
-
     int max_cands = 50000;
-    uint64_t *d_keysA = nullptr, *d_keysB = nullptr;
-    Keypoint *d_candsA = nullptr, *d_candsB = nullptr;
-    int *d_countA = nullptr, *d_countB = nullptr;
-    Keypoint *d_kptsA = nullptr, *d_kptsB = nullptr;
-    Descriptor *d_descA = nullptr, *d_descB = nullptr;
-    double *d_H_inv = nullptr;
-    uint8_t *d_canvas = nullptr;
+
+    pool.ensure_buf(pool.d_imgA, pool.cap_imgA, sizeA * A.channels);
+    pool.ensure_buf(pool.d_imgB, pool.cap_imgB, sizeB * B.channels);
+    pool.ensure_buf(pool.d_grayA, pool.cap_grayA, sizeA);
+    pool.ensure_buf(pool.d_grayB, pool.cap_grayB, sizeB);
+    pool.ensure_buf(pool.d_blurA, pool.cap_blurA, sizeA);
+    pool.ensure_buf(pool.d_blurB, pool.cap_blurB, sizeB);
+    pool.ensure_buf(pool.d_tempA, pool.cap_tempA, sizeA * sizeof(float));
+    pool.ensure_buf(pool.d_tempB, pool.cap_tempB, sizeB * sizeof(float));
+    pool.ensure_buf(pool.d_sxxA, pool.cap_sxxA, sizeA * sizeof(float));
+    pool.ensure_buf(pool.d_syyA, pool.cap_syyA, sizeA * sizeof(float));
+    pool.ensure_buf(pool.d_sxyA, pool.cap_sxyA, sizeA * sizeof(float));
+    pool.ensure_buf(pool.d_sxxB, pool.cap_sxxB, sizeB * sizeof(float));
+    pool.ensure_buf(pool.d_syyB, pool.cap_syyB, sizeB * sizeof(float));
+    pool.ensure_buf(pool.d_sxyB, pool.cap_sxyB, sizeB * sizeof(float));
+    pool.ensure_buf(pool.d_respA, pool.cap_respA, sizeA * sizeof(float));
+    pool.ensure_buf(pool.d_respB, pool.cap_respB, sizeB * sizeof(float));
+    pool.ensure_buf(pool.d_keysA, pool.cap_keysA, max_cands * sizeof(uint64_t));
+    pool.ensure_buf(pool.d_keysB, pool.cap_keysB, max_cands * sizeof(uint64_t));
+    pool.ensure_buf(pool.d_candsA, pool.cap_candsA, max_cands * sizeof(Keypoint));
+    pool.ensure_buf(pool.d_candsB, pool.cap_candsB, max_cands * sizeof(Keypoint));
+
+    int2* d_pattern = pool.d_pattern;
+    uint8_t *d_imgA = pool.d_imgA, *d_imgB = pool.d_imgB;
+    uint8_t *d_grayA = pool.d_grayA, *d_grayB = pool.d_grayB;
+    uint8_t *d_blurA = pool.d_blurA, *d_blurB = pool.d_blurB;
+    float *d_tempA = pool.d_tempA, *d_tempB = pool.d_tempB;
+    float *d_sxxA = pool.d_sxxA, *d_syyA = pool.d_syyA, *d_sxyA = pool.d_sxyA;
+    float *d_sxxB = pool.d_sxxB, *d_syyB = pool.d_syyB, *d_sxyB = pool.d_sxyB;
+    float *d_respA = pool.d_respA, *d_respB = pool.d_respB;
+    uint64_t *d_keysA = pool.d_keysA, *d_keysB = pool.d_keysB;
+    Keypoint *d_candsA = pool.d_candsA, *d_candsB = pool.d_candsB;
+    int *d_countA = pool.d_countA, *d_countB = pool.d_countB;
 
     auto cleanup_all = [&]() {
-        if (ev_h2d_B_done) cudaEventDestroy(ev_h2d_B_done);
-        if (ev_s1_B_done)  cudaEventDestroy(ev_s1_B_done);
-        if (ev_s2_B_done)  cudaEventDestroy(ev_s2_B_done);
-        if (ev_s3_B_done)  cudaEventDestroy(ev_s3_B_done);
-        if (streamA) cudaStreamDestroy(streamA);
-        if (streamB) cudaStreamDestroy(streamB);
-        if (d_imgA) cudaFree(d_imgA);
-        if (d_imgB) cudaFree(d_imgB);
-        if (d_grayA) cudaFree(d_grayA);
-        if (d_grayB) cudaFree(d_grayB);
-        if (d_blurA) cudaFree(d_blurA);
-        if (d_blurB) cudaFree(d_blurB);
-        if (d_tempA) cudaFree(d_tempA);
-        if (d_tempB) cudaFree(d_tempB);
-        if (d_sxxA) cudaFree(d_sxxA);
-        if (d_syyA) cudaFree(d_syyA);
-        if (d_sxyA) cudaFree(d_sxyA);
-        if (d_sxxB) cudaFree(d_sxxB);
-        if (d_syyB) cudaFree(d_syyB);
-        if (d_sxyB) cudaFree(d_sxyB);
-        if (d_respA) cudaFree(d_respA);
-        if (d_respB) cudaFree(d_respB);
-        if (d_keysA) cudaFree(d_keysA);
-        if (d_keysB) cudaFree(d_keysB);
-        if (d_candsA) cudaFree(d_candsA);
-        if (d_candsB) cudaFree(d_candsB);
-        if (d_countA) cudaFree(d_countA);
-        if (d_countB) cudaFree(d_countB);
-        if (d_kptsA) cudaFree(d_kptsA);
-        if (d_kptsB) cudaFree(d_kptsB);
-        if (d_descA) cudaFree(d_descA);
-        if (d_descB) cudaFree(d_descB);
-        if (d_pattern) cudaFree(d_pattern);
-        if (d_H_inv) cudaFree(d_H_inv);
-        if (d_canvas) cudaFree(d_canvas);
+        cudaDeviceSynchronize();
+        pinA.unpin();
+        pinB.unpin();
+        pinOut.unpin();
     };
 
-    CUDA_CHECK(cudaMalloc(&d_imgA, sizeA * 3));
-    CUDA_CHECK(cudaMalloc(&d_imgB, sizeB * 3));
-    CUDA_CHECK(cudaMalloc(&d_grayA, sizeA));
-    CUDA_CHECK(cudaMalloc(&d_grayB, sizeB));
-    CUDA_CHECK(cudaMalloc(&d_blurA, sizeA));
-    CUDA_CHECK(cudaMalloc(&d_blurB, sizeB));
-    CUDA_CHECK(cudaMalloc(&d_tempA, sizeA * sizeof(float)));
-    CUDA_CHECK(cudaMalloc(&d_tempB, sizeB * sizeof(float)));
-    CUDA_CHECK(cudaMalloc(&d_sxxA, sizeA * sizeof(float)));
-    CUDA_CHECK(cudaMalloc(&d_syyA, sizeA * sizeof(float)));
-    CUDA_CHECK(cudaMalloc(&d_sxyA, sizeA * sizeof(float)));
-    CUDA_CHECK(cudaMalloc(&d_sxxB, sizeB * sizeof(float)));
-    CUDA_CHECK(cudaMalloc(&d_syyB, sizeB * sizeof(float)));
-    CUDA_CHECK(cudaMalloc(&d_sxyB, sizeB * sizeof(float)));
-    CUDA_CHECK(cudaMalloc(&d_respA, sizeA * sizeof(float)));
-    CUDA_CHECK(cudaMalloc(&d_respB, sizeB * sizeof(float)));
-
-    CUDA_CHECK(cudaMalloc(&d_keysA, max_cands * sizeof(uint64_t)));
-    CUDA_CHECK(cudaMalloc(&d_keysB, max_cands * sizeof(uint64_t)));
-    CUDA_CHECK(cudaMalloc(&d_candsA, max_cands * sizeof(Keypoint)));
-    CUDA_CHECK(cudaMalloc(&d_candsB, max_cands * sizeof(Keypoint)));
-    CUDA_CHECK(cudaMalloc(&d_countA, sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_countB, sizeof(int)));
+    pool.ensure_pattern(params.patch_size);
 
     // -------------------------------------------------------------------------
-    // H2D Asynchronous Streams: Gối đầu truyền dữ liệu Pinned Memory và tính toán
+    // H2D Asynchronous Streams: Chạy độc lập trên 2 streams không chặn nhau
     // -------------------------------------------------------------------------
     timer.begin(0, streamA);
-    CUDA_CHECK(cudaMemcpyAsync(d_imgA, pinned_A, sizeA * 3, cudaMemcpyHostToDevice, streamA));
-    CUDA_CHECK(cudaMemcpyAsync(d_imgB, pinned_B, sizeB * 3, cudaMemcpyHostToDevice, streamB));
-    CUDA_CHECK(cudaEventRecord(ev_h2d_B_done, streamB));
-    CUDA_CHECK(cudaStreamWaitEvent(streamA, ev_h2d_B_done, 0));
+    CUDA_CHECK(cudaMemcpyAsync(d_imgA, A.data.data(), sizeA * A.channels, cudaMemcpyHostToDevice, streamA));
+    CUDA_CHECK(cudaMemcpyAsync(d_imgB, B.data.data(), sizeB * B.channels, cudaMemcpyHostToDevice, streamB));
     timer.end(0, streamA);
 
     // -------------------------------------------------------------------------
-    // Giai đoạn 1: Grayscale + Tiled Gauss Blur chạy đồng thời trên 2 streams
+    // Giai đoạn 1: Grayscale + Tiled Gauss Blur chạy độc lập trên 2 streams
     // -------------------------------------------------------------------------
     timer.begin(1, streamA);
     dim3 block(16, 16);
@@ -222,18 +278,15 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
     dim3 gridB((B.width + 15) / 16, (B.height + 15) / 16);
 
     // Stream A: Grayscale + Gauss
-    to_gray_kernel<<<gridA, block, 0, streamA>>>(d_imgA, d_grayA, A.width, A.height, 3);
+    to_gray_kernel<<<gridA, block, 0, streamA>>>(d_imgA, d_grayA, A.width, A.height, A.channels);
     gaussian_blur_tiled_horiz_kernel<<<gridA, block, 0, streamA>>>(d_grayA, d_tempA, A.width, A.height, gw);
     gaussian_blur_tiled_vert_kernel<<<gridA, block, 0, streamA>>>(d_tempA, d_blurA, A.width, A.height, gw);
 
     // Stream B: Grayscale + Gauss song song
-    to_gray_kernel<<<gridB, block, 0, streamB>>>(d_imgB, d_grayB, B.width, B.height, 3);
+    to_gray_kernel<<<gridB, block, 0, streamB>>>(d_imgB, d_grayB, B.width, B.height, B.channels);
     gaussian_blur_tiled_horiz_kernel<<<gridB, block, 0, streamB>>>(d_grayB, d_tempB, B.width, B.height, gw);
     gaussian_blur_tiled_vert_kernel<<<gridB, block, 0, streamB>>>(d_tempB, d_blurB, B.width, B.height, gw);
     CHECK_LAST_CUDA_ERROR("v3_stage1_kernels");
-
-    CUDA_CHECK(cudaEventRecord(ev_s1_B_done, streamB));
-    CUDA_CHECK(cudaStreamWaitEvent(streamA, ev_s1_B_done, 0));
     timer.end(1, streamA);
 
     // -------------------------------------------------------------------------
@@ -247,78 +300,78 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
 
     // Xử lý Harris trên streamA
     sobel_tensor_tiled_kernel<<<gridA, block, 0, streamA>>>(d_blurA, d_sxxA, d_syyA, d_sxyA, A.width, A.height);
-    smooth_tensor_horiz<<<gridA, block, 0, streamA>>>(d_sxxA, d_tempA, A.width, A.height);
-    smooth_tensor_vert<<<gridA, block, 0, streamA>>>(d_tempA, d_sxxA, A.width, A.height);
-    smooth_tensor_horiz<<<gridA, block, 0, streamA>>>(d_syyA, d_tempA, A.width, A.height);
-    smooth_tensor_vert<<<gridA, block, 0, streamA>>>(d_tempA, d_syyA, A.width, A.height);
-    smooth_tensor_horiz<<<gridA, block, 0, streamA>>>(d_sxyA, d_tempA, A.width, A.height);
-    smooth_tensor_vert<<<gridA, block, 0, streamA>>>(d_tempA, d_sxyA, A.width, A.height);
+    smooth_tensor_tiled_horiz<<<gridA, block, 0, streamA>>>(d_sxxA, d_tempA, A.width, A.height);
+    smooth_tensor_tiled_vert<<<gridA, block, 0, streamA>>>(d_tempA, d_sxxA, A.width, A.height);
+    smooth_tensor_tiled_horiz<<<gridA, block, 0, streamA>>>(d_syyA, d_tempA, A.width, A.height);
+    smooth_tensor_tiled_vert<<<gridA, block, 0, streamA>>>(d_tempA, d_syyA, A.width, A.height);
+    smooth_tensor_tiled_horiz<<<gridA, block, 0, streamA>>>(d_sxyA, d_tempA, A.width, A.height);
+    smooth_tensor_tiled_vert<<<gridA, block, 0, streamA>>>(d_tempA, d_sxyA, A.width, A.height);
     harris_response_kernel<<<gridA, block, 0, streamA>>>(d_sxxA, d_syyA, d_sxyA, d_respA, A.width, A.height, params.harris_k);
 
     // Xử lý Harris trên streamB
     sobel_tensor_tiled_kernel<<<gridB, block, 0, streamB>>>(d_blurB, d_sxxB, d_syyB, d_sxyB, B.width, B.height);
-    smooth_tensor_horiz<<<gridB, block, 0, streamB>>>(d_sxxB, d_tempB, B.width, B.height);
-    smooth_tensor_vert<<<gridB, block, 0, streamB>>>(d_tempB, d_sxxB, B.width, B.height);
-    smooth_tensor_horiz<<<gridB, block, 0, streamB>>>(d_syyB, d_tempB, B.width, B.height);
-    smooth_tensor_vert<<<gridB, block, 0, streamB>>>(d_tempB, d_syyB, B.width, B.height);
-    smooth_tensor_horiz<<<gridB, block, 0, streamB>>>(d_sxyB, d_tempB, B.width, B.height);
-    smooth_tensor_vert<<<gridB, block, 0, streamB>>>(d_tempB, d_sxyB, B.width, B.height);
+    smooth_tensor_tiled_horiz<<<gridB, block, 0, streamB>>>(d_sxxB, d_tempB, B.width, B.height);
+    smooth_tensor_tiled_vert<<<gridB, block, 0, streamB>>>(d_tempB, d_sxxB, B.width, B.height);
+    smooth_tensor_tiled_horiz<<<gridB, block, 0, streamB>>>(d_syyB, d_tempB, B.width, B.height);
+    smooth_tensor_tiled_vert<<<gridB, block, 0, streamB>>>(d_tempB, d_syyB, B.width, B.height);
+    smooth_tensor_tiled_horiz<<<gridB, block, 0, streamB>>>(d_sxyB, d_tempB, B.width, B.height);
+    smooth_tensor_tiled_vert<<<gridB, block, 0, streamB>>>(d_tempB, d_sxyB, B.width, B.height);
     harris_response_kernel<<<gridB, block, 0, streamB>>>(d_sxxB, d_syyB, d_sxyB, d_respB, B.width, B.height, params.harris_k);
     CHECK_LAST_CUDA_ERROR("v3_stage2_harris_kernels");
 
-    // NMS & Top-K cho A và B
+    // NMS & Top-K cho A và B: launch trên cả 2 streams trước khi đồng bộ
     std::vector<Keypoint> kptsA, kptsB;
+    int countA = 0, countB = 0;
+    float r_maxA = 0.0f, r_maxB = 0.0f;
     {
         thrust::device_ptr<float> dev_respA(d_respA);
-        float r_maxA = thrust::reduce(thrust::cuda::par.on(streamA), dev_respA, dev_respA + sizeA, 0.0f, thrust::maximum<float>());
-        if (r_maxA > 0.0f) {
-            float thresh_frac = std::max(0.0f, params.corner_threshold);
-            float threshA = std::max(thresh_frac, r_maxA * thresh_frac);
-            CUDA_CHECK(cudaMemsetAsync(d_countA, 0, sizeof(int), streamA));
-            nms_and_compact_kernel<<<gridA, block, 0, streamA>>>(
-                d_respA, d_keysA, d_candsA, d_countA,
-                A.width, A.height, threshA, max_cands, nms_radius, margin);
-            int countA = 0;
-            CUDA_CHECK(cudaMemcpyAsync(&countA, d_countA, sizeof(int), cudaMemcpyDeviceToHost, streamA));
-            CUDA_CHECK(cudaStreamSynchronize(streamA));
-            countA = std::min(countA, max_cands);
-            if (countA > 0) {
-                thrust::device_ptr<uint64_t> dev_keys(d_keysA);
-                thrust::device_ptr<Keypoint> dev_cands(d_candsA);
-                thrust::sort_by_key(thrust::cuda::par.on(streamA), dev_keys, dev_keys + countA, dev_cands, thrust::greater<uint64_t>());
-                int keep = std::min(countA, params.max_keypoints);
-                kptsA.resize(keep);
-                CUDA_CHECK(cudaMemcpyAsync(kptsA.data(), d_candsA, keep * sizeof(Keypoint), cudaMemcpyDeviceToHost, streamA));
-            }
-        }
+        r_maxA = thrust::reduce(thrust::cuda::par.on(streamA), dev_respA, dev_respA + sizeA, 0.0f, thrust::maximum<float>());
     }
     {
         thrust::device_ptr<float> dev_respB(d_respB);
-        float r_maxB = thrust::reduce(thrust::cuda::par.on(streamB), dev_respB, dev_respB + sizeB, 0.0f, thrust::maximum<float>());
-        if (r_maxB > 0.0f) {
-            float thresh_frac = std::max(0.0f, params.corner_threshold);
-            float threshB = std::max(thresh_frac, r_maxB * thresh_frac);
-            CUDA_CHECK(cudaMemsetAsync(d_countB, 0, sizeof(int), streamB));
-            nms_and_compact_kernel<<<gridB, block, 0, streamB>>>(
-                d_respB, d_keysB, d_candsB, d_countB,
-                B.width, B.height, threshB, max_cands, nms_radius, margin);
-            int countB = 0;
-            CUDA_CHECK(cudaMemcpyAsync(&countB, d_countB, sizeof(int), cudaMemcpyDeviceToHost, streamB));
-            CUDA_CHECK(cudaStreamSynchronize(streamB));
-            countB = std::min(countB, max_cands);
-            if (countB > 0) {
-                thrust::device_ptr<uint64_t> dev_keys(d_keysB);
-                thrust::device_ptr<Keypoint> dev_cands(d_candsB);
-                thrust::sort_by_key(thrust::cuda::par.on(streamB), dev_keys, dev_keys + countB, dev_cands, thrust::greater<uint64_t>());
-                int keep = std::min(countB, params.max_keypoints);
-                kptsB.resize(keep);
-                CUDA_CHECK(cudaMemcpyAsync(kptsB.data(), d_candsB, keep * sizeof(Keypoint), cudaMemcpyDeviceToHost, streamB));
-            }
-        }
+        r_maxB = thrust::reduce(thrust::cuda::par.on(streamB), dev_respB, dev_respB + sizeB, 0.0f, thrust::maximum<float>());
     }
 
-    CUDA_CHECK(cudaEventRecord(ev_s2_B_done, streamB));
-    CUDA_CHECK(cudaStreamWaitEvent(streamA, ev_s2_B_done, 0));
+    float thresh_frac = std::max(0.0f, params.corner_threshold);
+    if (r_maxA > 0.0f) {
+        float threshA = std::max(thresh_frac, r_maxA * thresh_frac);
+        CUDA_CHECK(cudaMemsetAsync(d_countA, 0, sizeof(int), streamA));
+        nms_and_compact_kernel<<<gridA, block, 0, streamA>>>(
+            d_respA, d_keysA, d_candsA, d_countA,
+            A.width, A.height, threshA, max_cands, nms_radius, margin);
+        CUDA_CHECK(cudaMemcpyAsync(&countA, d_countA, sizeof(int), cudaMemcpyDeviceToHost, streamA));
+    }
+    if (r_maxB > 0.0f) {
+        float threshB = std::max(thresh_frac, r_maxB * thresh_frac);
+        CUDA_CHECK(cudaMemsetAsync(d_countB, 0, sizeof(int), streamB));
+        nms_and_compact_kernel<<<gridB, block, 0, streamB>>>(
+            d_respB, d_keysB, d_candsB, d_countB,
+            B.width, B.height, threshB, max_cands, nms_radius, margin);
+        CUDA_CHECK(cudaMemcpyAsync(&countB, d_countB, sizeof(int), cudaMemcpyDeviceToHost, streamB));
+    }
+
+    CUDA_CHECK(cudaStreamSynchronize(streamA));
+    CUDA_CHECK(cudaStreamSynchronize(streamB));
+
+    countA = std::min(countA, max_cands);
+    if (countA > 0) {
+        thrust::device_ptr<uint64_t> dev_keys(d_keysA);
+        thrust::device_ptr<Keypoint> dev_cands(d_candsA);
+        thrust::sort_by_key(thrust::cuda::par.on(streamA), dev_keys, dev_keys + countA, dev_cands, thrust::greater<uint64_t>());
+        int keep = std::min(countA, params.max_keypoints);
+        kptsA.resize(keep);
+        CUDA_CHECK(cudaMemcpyAsync(kptsA.data(), d_candsA, keep * sizeof(Keypoint), cudaMemcpyDeviceToHost, streamA));
+    }
+    countB = std::min(countB, max_cands);
+    if (countB > 0) {
+        thrust::device_ptr<uint64_t> dev_keys(d_keysB);
+        thrust::device_ptr<Keypoint> dev_cands(d_candsB);
+        thrust::sort_by_key(thrust::cuda::par.on(streamB), dev_keys, dev_keys + countB, dev_cands, thrust::greater<uint64_t>());
+        int keep = std::min(countB, params.max_keypoints);
+        kptsB.resize(keep);
+        CUDA_CHECK(cudaMemcpyAsync(kptsB.data(), d_candsB, keep * sizeof(Keypoint), cudaMemcpyDeviceToHost, streamB));
+    }
+
     timer.end(2, streamA);
 
     CUDA_CHECK(cudaStreamSynchronize(streamA));
@@ -338,10 +391,12 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
     // Giai đoạn 3: BRIEF Descriptors trên 2 streams song song
     // -------------------------------------------------------------------------
     timer.begin(3, streamA);
-    CUDA_CHECK(cudaMalloc(&d_kptsA, std::max(1, static_cast<int>(kptsA.size())) * sizeof(Keypoint)));
-    CUDA_CHECK(cudaMalloc(&d_kptsB, std::max(1, static_cast<int>(kptsB.size())) * sizeof(Keypoint)));
-    CUDA_CHECK(cudaMalloc(&d_descA, std::max(1, static_cast<int>(kptsA.size())) * sizeof(Descriptor)));
-    CUDA_CHECK(cudaMalloc(&d_descB, std::max(1, static_cast<int>(kptsB.size())) * sizeof(Descriptor)));
+    pool.ensure_buf(pool.d_kptsA, pool.cap_kptsA, std::max<size_t>(1, kptsA.size()) * sizeof(Keypoint));
+    pool.ensure_buf(pool.d_kptsB, pool.cap_kptsB, std::max<size_t>(1, kptsB.size()) * sizeof(Keypoint));
+    pool.ensure_buf(pool.d_descA, pool.cap_descA, std::max<size_t>(1, kptsA.size()) * sizeof(Descriptor));
+    pool.ensure_buf(pool.d_descB, pool.cap_descB, std::max<size_t>(1, kptsB.size()) * sizeof(Descriptor));
+    Keypoint *d_kptsA = pool.d_kptsA, *d_kptsB = pool.d_kptsB;
+    Descriptor *d_descA = pool.d_descA, *d_descB = pool.d_descB;
 
     const int bit_count = std::max(0, std::min(256, params.descriptor_bits));
 
@@ -360,14 +415,10 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
         CHECK_LAST_CUDA_ERROR("v3_brief_descriptor_B");
     }
 
-    CUDA_CHECK(cudaEventRecord(ev_s3_B_done, streamB));
-    CUDA_CHECK(cudaStreamWaitEvent(streamA, ev_s3_B_done, 0));
+    CUDA_CHECK(cudaEventRecord(pool.ev_s3_B_done, streamB));
+    CUDA_CHECK(cudaStreamWaitEvent(streamA, pool.ev_s3_B_done, 0));
     timer.end(3, streamA);
     times.stage3_descriptor_ms = timer.elapsed_ms(3);
-
-    std::vector<Descriptor> descA(kptsA.size()), descB(kptsB.size());
-    if (!kptsA.empty()) CUDA_CHECK(cudaMemcpyAsync(descA.data(), d_descA, kptsA.size() * sizeof(Descriptor), cudaMemcpyDeviceToHost, streamA));
-    if (!kptsB.empty()) CUDA_CHECK(cudaMemcpyAsync(descB.data(), d_descB, kptsB.size() * sizeof(Descriptor), cudaMemcpyDeviceToHost, streamB));
 
     // -------------------------------------------------------------------------
     // Giai đoạn 4: Tiled Shared Memory Hamming Matching (Kế thừa tối ưu V2)
@@ -375,10 +426,10 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
     timer.begin(4, streamA);
     std::vector<Match> matches;
     if (kptsA.size() > 0 && kptsB.size() >= 2) {
-        int *d_best_idx = nullptr, *d_best_dist = nullptr, *d_rev_best = nullptr;
-        CUDA_CHECK(cudaMalloc(&d_best_idx, kptsA.size() * sizeof(int)));
-        CUDA_CHECK(cudaMalloc(&d_best_dist, kptsA.size() * sizeof(int)));
-        CUDA_CHECK(cudaMalloc(&d_rev_best, kptsB.size() * sizeof(int)));
+        pool.ensure_buf(pool.d_best_idx, pool.cap_best_idx, kptsA.size() * sizeof(int));
+        pool.ensure_buf(pool.d_best_dist, pool.cap_best_dist, kptsA.size() * sizeof(int));
+        pool.ensure_buf(pool.d_rev_best, pool.cap_rev_best, kptsB.size() * sizeof(int));
+        int *d_best_idx = pool.d_best_idx, *d_best_dist = pool.d_best_dist, *d_rev_best = pool.d_rev_best;
 
         int blkA = MATCH_TILE_SIZE;
         int grdA = (static_cast<int>(kptsA.size()) + blkA - 1) / blkA;
@@ -406,7 +457,6 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
                 matches.emplace_back(static_cast<int>(i), bj, static_cast<float>(h_best_dist[i]));
             }
         }
-        CUDA_CHECK(cudaFree(d_best_idx)); CUDA_CHECK(cudaFree(d_best_dist)); CUDA_CHECK(cudaFree(d_rev_best));
     }
     timer.end(4, streamA);
     times.stage4_matching_ms = timer.elapsed_ms(4);
@@ -452,8 +502,9 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
     }
 
     size_t canvas_bytes = static_cast<size_t>(canvas_w) * canvas_h * 3;
-    CUDA_CHECK(cudaMalloc(&d_H_inv, 9 * sizeof(double)));
-    CUDA_CHECK(cudaMalloc(&d_canvas, canvas_bytes));
+    pool.ensure_buf(pool.d_canvas, pool.cap_canvas, canvas_bytes);
+    double* d_H_inv = pool.d_H_inv;
+    uint8_t* d_canvas = pool.d_canvas;
     CUDA_CHECK(cudaMemcpyAsync(d_H_inv, H_inv.h, 9 * sizeof(double), cudaMemcpyHostToDevice, streamA));
 
     dim3 gridCanvas((canvas_w + 15) / 16, (canvas_h + 15) / 16);
@@ -462,14 +513,15 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
         d_imgB, B.width, B.height,
         d_canvas, canvas_w, canvas_h,
         origin_x, origin_y, d_H_inv, params.blend_mode,
-        params.cylindrical, focal, cx, cy);
+        params.cylindrical, focal, cx, cy, A.channels, B.channels);
     CHECK_LAST_CUDA_ERROR("v3_warp_and_blend_kernel");
     timer.end(6, streamA);
     times.stage6_warp_blend_ms = timer.elapsed_ms(6);
 
-    // D2H
+    // D2H: Pin trực tiếp buffer đầu ra để tăng tốc truyền DMA
     timer.begin(7, streamA);
     out.allocate(canvas_w, canvas_h, 3);
+    pinOut.pin(out.data.data(), canvas_bytes);
     CUDA_CHECK(cudaMemcpyAsync(out.data.data(), d_canvas, canvas_bytes, cudaMemcpyDeviceToHost, streamA));
     timer.end(7, streamA);
     times.d2h_ms = timer.elapsed_ms(7);
@@ -492,10 +544,13 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
     if (!params.dump_dir.empty()) {
         Image grayA(A.width, A.height, 1), grayB(B.width, B.height, 1);
         Image blurA(A.width, A.height, 1), blurB(B.width, B.height, 1);
+        std::vector<Descriptor> descA(kptsA.size()), descB(kptsB.size());
         CUDA_CHECK(cudaMemcpy(grayA.data.data(), d_grayA, sizeA, cudaMemcpyDeviceToHost));
         CUDA_CHECK(cudaMemcpy(grayB.data.data(), d_grayB, sizeB, cudaMemcpyDeviceToHost));
         CUDA_CHECK(cudaMemcpy(blurA.data.data(), d_blurA, sizeA, cudaMemcpyDeviceToHost));
         CUDA_CHECK(cudaMemcpy(blurB.data.data(), d_blurB, sizeB, cudaMemcpyDeviceToHost));
+        if (!kptsA.empty()) CUDA_CHECK(cudaMemcpy(descA.data(), d_descA, kptsA.size() * sizeof(Descriptor), cudaMemcpyDeviceToHost));
+        if (!kptsB.empty()) CUDA_CHECK(cudaMemcpy(descB.data(), d_descB, kptsB.size() * sizeof(Descriptor), cudaMemcpyDeviceToHost));
         dump_pipeline_artifacts(params.dump_dir, "V3", grayA, grayB, blurA, blurB,
                                 kptsA, kptsB, descA, descB, matches, H, inliers, out);
     }

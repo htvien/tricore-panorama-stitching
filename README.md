@@ -9,7 +9,7 @@
 | MSSV | Họ và Tên | Vai Trò & Giai Đoạn Đảm Nhiệm | Phạm Vi Triển Khai Chi Tiết |
 | :--- | :--- | :--- | :--- |
 | `23120403` | **Huỳnh Trọng Viên** | **Giai đoạn 6 & Kiến trúc CUDA** | • Tính toán biên canvas và ma trận tịnh tiến offset.<br>• Phép biến đổi ngược (Inverse Warping) và nội suy song tuyến (Bilinear Interpolation).<br>• Hòa trộn feathering dải mềm (Linear Weight Alpha Blending).<br>• Thiết kế kiến trúc tổng thể V1-V3, Dispatcher, hệ thống đo lường hiệu năng (Benchmark 240 bản ghi) và Nsight Systems profiling. |
-| `23120393` | **Cao Quốc Tuấn** | **Giai đoạn 1 - 3 & Tiled Memory** | • Chuyển đổi không gian màu sang mức xám (Grayscale Luminance).<br>• Lọc mờ Gaussian 2D 5-tap tách rời (Separable Convolution).<br>• Phát hiện điểm đặc trưng Harris Corner Response & Non-Maximum Suppression (NMS 5×5, $K=2000$).<br>• Trích xuất vector đặc trưng BRIEF-like 256-bit.<br>• Thiết kế nhân CUDA Tiled Shared Memory với vùng biên Halo cho Stage 1 và Stage 2 (V2). |
+| `23120390` | **Cao Quốc Tuấn** | **Giai đoạn 1 - 3 & Tiled Memory** | • Chuyển đổi không gian màu sang mức xám (Grayscale Luminance).<br>• Lọc mờ Gaussian 2D 5-tap tách rời (Separable Convolution).<br>• Phát hiện điểm đặc trưng Harris Corner Response & Non-Maximum Suppression (NMS 5×5, $K=2000$).<br>• Trích xuất vector đặc trưng BRIEF-like 256-bit.<br>• Thiết kế nhân CUDA Tiled Shared Memory với vùng biên Halo cho Stage 1 và Stage 2 (V2). |
 | `23120347` | **Nguyễn Kim Quốc** | **Giai đoạn 4 - 5 & CUDA Streams** | • Đối sánh vector đặc trưng bằng khoảng cách Hamming kết hợp chỉ lệnh tăng tốc `__popcll`.<br>• Bộ lọc kiểm tra tỉ số Lowe (Lowe's Ratio Test $0.75$) và đối sánh chéo hai chiều (Cross-Consistency Check).<br>• Thuật toán RANSAC ước lượng Homography (2000 vòng lặp, ngưỡng 3.0 px, Direct Linear Transform SVD-free).<br>• Thiết kế cơ chế bất đồng bộ CUDA Streams đa luồng và bộ nhớ ghim Pinned Host Memory (V3). |
 
 ---
@@ -26,7 +26,7 @@ Hệ thống được phát triển qua 4 tầng kiến trúc tối ưu hóa li�
 | **V0** | **Sequential CPU** | • C++17 thuần túy, đơn luồng.<br>• Bộ lọc Gauss tách rời 1D, NMS ô lưới, DLT giải ma trận giải tích không dùng thư viện ngoài.<br>• Làm mốc chuẩn tham chiếu tuyệt đối (Ground Truth Baseline). | Chuẩn hóa thuật toán & kiểm định tính đúng đắn |
 | **V1** | **Basic CUDA (Global Memory)** | • Đưa trọn vẹn cả 6 giai đoạn tính toán lên GPU (Tesla T4).<br>• Truy xuất bộ nhớ Global Memory.<br>• Tăng tốc tìm kiếm Top-$K$ keypoints bằng `thrust::sort_by_key`.<br>• Tận dụng instruction intrinsic `__popcll` cho phép tính Hamming distance 256-bit trong 4 chu kỳ lệnh. | Tối ưu hóa mức độ song song cấp độ khối/luồng cơ bản |
 | **V2** | **Tiled Shared Memory & Halo** | • Áp dụng kỹ thuật Tiling 2D cho các stencil không gian (Stage 1 và Stage 2) và Tiled Descriptor Matching (Stage 4).<br>• Gauss Blur 5-tap: khối $16 \times 16$ với dải viền Halo 2-px ($20 \times 20$ phần tử nạp đồng thời).<br>• Sobel $3 \times 3$: khối $16 \times 16$ với dải viền Halo 1-px ($18 \times 18$ phần tử).<br>• All-Pairs Hamming Match: nạp khối `MATCH_TILE_SIZE = 256` descriptors vào Shared Memory (cắt giảm 256 lần số lượt đọc DRAM). | Giảm thiểu băng thông bộ nhớ và hiện tượng thắt nút DRAM |
-| **V3** | **Asynchronous CUDA Streams** | • Phân bổ và tái sử dụng bộ nhớ máy chủ ghim cứng (Pinned Host Memory Pool qua `cudaHostAlloc`).<br>• Sử dụng 2 CUDA Streams độc lập (`streamA`, `streamB`) xử lý đồng thời hai ảnh A và B.<br>• Gối đầu (overlap) hoàn toàn thao tác truyền nhận dữ liệu PCIe (H2D) với việc thực thi kernel Stage 1-3.<br>• Đồng bộ hóa bằng CUDA Events (`cudaEventRecord` + `cudaStreamWaitEvent`) tại Stage 4 trước khi ghép đôi và ước lượng RANSAC trên GPU. | Giảm thiểu độ trễ giao tiếp PCIe và tối ưu hóa tài nguyên phần cứng |
+| **V3** | **Asynchronous CUDA Streams & Zero-Copy Pinning** | • Khóa trang trực tiếp không sao chép (Zero-Copy Pinning qua `cudaHostRegister`/`cudaHostUnregister`) cho vùng nhớ ảnh đầu vào/ra.<br>• Sử dụng 2 CUDA Streams độc lập (`streamA`, `streamB`) xử lý đồng thời H2D + Stage 1-3 của ảnh A và B (bỏ barrier trung gian, chỉ đồng bộ 1 lần trước Stage 4).<br>• Tái sử dụng tài nguyên GPU & Streams (`V3ResourcePool`) để triệt tiêu overhead cấp phát lặp lại. | Giảm thiểu độ trễ giao tiếp PCIe, tối đa hóa overlap H2D/Compute và tối ưu hóa tài nguyên phần cứng |
 
 ---
 
@@ -295,9 +295,9 @@ CSV,2,1280,720,0.3600,1.9800,0.5600,1.1200,1.9500,5.4400,7.5500,19.7500,1.1500,6
 ```
 
 **Tóm tắt Tốc độ Tăng tốc (Speedup) đạt được trên NVIDIA Tesla T4 GPU:**
-- **Small ($1280\times 720$):** V0 CPU = $471.94\text{ ms} \to$ V2/V3 GPU = **$19.75\text{ ms}$** (**End-to-End Speedup = $23.89\times$**, **Kernel Speedup = $45.42\times$**).
-- **Medium ($1920\times 1080$):** V0 CPU = $1022.43\text{ ms} \to$ V3 GPU = **$55.74\text{ ms}$** (**End-to-End Speedup = $18.34\times$**, **Kernel Speedup = $48.14\times$**).
-- **Large ($3840\times 2160$):** V0 CPU = $3533.03\text{ ms} \to$ V2 GPU = **$155.15\text{ ms}$** (**End-to-End Speedup = $22.77\times$**, **Kernel Speedup = $64.53\times$**).
+- **Small ($1280\times 720$):** V0 CPU = $500.89\text{ ms} \to$ V3 GPU = **$18.45\text{ ms}$** (**End-to-End Speedup = $27.15\times$**, **Kernel Speedup = $42.45\times$**).
+- **Medium ($1920\times 1080$):** V0 CPU = $1049.22\text{ ms} \to$ V3 GPU = **$50.69\text{ ms}$** (**End-to-End Speedup = $20.70\times$**, **Kernel Speedup = $40.11\times$**).
+- **Large ($3840\times 2160$):** V0 CPU = $3601.05\text{ ms} \to$ V3 GPU = **$144.39\text{ ms}$** (**End-to-End Speedup = $24.94\times$**, **Kernel Speedup = $62.12\times$**).
 
 ### 10.2 Liên kết Video Thuyết trình (Presentation Video - YouTube Unlisted)
 - **Link YouTube (Unlisted, 20-30 phút):** [Video Thuyết Trình Đồ Án Cuối Kỳ CSC14120 - Nhóm 17 TriCore](https://youtu.be/placeholder)

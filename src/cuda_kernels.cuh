@@ -847,20 +847,21 @@ inline bool compute_canvas_geometry(
 // -----------------------------------------------------------------------------
 
 __device__ inline float sample_bilinear_dev(const uint8_t* __restrict__ img,
-                                            int width, int height,
+                                            int width, int height, int channels,
                                             double x, double y, int c) {
     int x0 = static_cast<int>(floor(x));
     int y0 = static_cast<int>(floor(y));
     int x1 = min(x0 + 1, width - 1);
     int y1 = min(y0 + 1, height - 1);
+    int ch = min(c, channels - 1);
 
     float fx = static_cast<float>(x - x0);
     float fy = static_cast<float>(y - y0);
 
-    float c00 = img[(y0 * width + x0) * 3 + c];
-    float c10 = img[(y0 * width + x1) * 3 + c];
-    float c01 = img[(y1 * width + x0) * 3 + c];
-    float c11 = img[(y1 * width + x1) * 3 + c];
+    float c00 = img[(static_cast<size_t>(y0) * width + x0) * channels + ch];
+    float c10 = img[(static_cast<size_t>(y0) * width + x1) * channels + ch];
+    float c01 = img[(static_cast<size_t>(y1) * width + x0) * channels + ch];
+    float c11 = img[(static_cast<size_t>(y1) * width + x1) * channels + ch];
 
     float top = (1.0f - fx) * c00 + fx * c10;
     float bot = (1.0f - fx) * c01 + fx * c11;
@@ -878,7 +879,8 @@ static __global__ void warp_and_blend_kernel(const uint8_t* __restrict__ imgA, i
                                              uint8_t* __restrict__ out, int canvas_w, int canvas_h,
                                              long long origin_x, long long origin_y,
                                              const double* __restrict__ H_inv, int blend_mode,
-                                             bool cylindrical, double focal, double cx, double cy) {
+                                             bool cylindrical, double focal, double cx, double cy,
+                                             int chA = 3, int chB = 3) {
     int dx = blockIdx.x * blockDim.x + threadIdx.x;
     int dy = blockIdx.y * blockDim.y + threadIdx.y;
     if (dx >= canvas_w || dy >= canvas_h) return;
@@ -931,12 +933,13 @@ static __global__ void warp_and_blend_kernel(const uint8_t* __restrict__ imgA, i
     for (int c = 0; c < 3; ++c) {
         float val = 0.0f;
         if (in_a) {
+            int ca = min(c, chA - 1);
             val += wa * (cylindrical
-                         ? sample_bilinear_dev(imgA, wA, hA, ax, ay, c)
-                         : static_cast<float>(imgA[(static_cast<int>(ay) * wA + static_cast<int>(ax)) * 3 + c]));
+                         ? sample_bilinear_dev(imgA, wA, hA, chA, ax, ay, c)
+                         : static_cast<float>(imgA[(static_cast<size_t>(static_cast<int>(ay)) * wA + static_cast<int>(ax)) * chA + ca]));
         }
         if (in_b) {
-            val += wb * sample_bilinear_dev(imgB, wB, hB, bx, by, c);
+            val += wb * sample_bilinear_dev(imgB, wB, hB, chB, bx, by, c);
         }
         out[out_idx + c] = clamp_u8_dev(val / sum_w);
     }
@@ -1204,6 +1207,68 @@ static __global__ void match_reverse_best_tiled_kernel(const Descriptor* __restr
 
     if (j < numB) {
         reverse_best_B[j] = best_i;
+    }
+}
+
+static __global__ void smooth_tensor_tiled_horiz(const float* __restrict__ src,
+                                                 float* __restrict__ dst,
+                                                 int width, int height) {
+    __shared__ float s_data[TILE_H][TILE_W + 2];
+    const float tw[3] = {0.25f, 0.5f, 0.25f};
+
+    int tx = threadIdx.x;
+    int ty = threadIdx.y;
+    int gx = blockIdx.x * TILE_W + tx;
+    int gy = blockIdx.y * TILE_H + ty;
+
+    int sx_center = max(0, min(gx, width - 1));
+    int sy_center = max(0, min(gy, height - 1));
+    s_data[ty][tx + 1] = src[static_cast<size_t>(sy_center) * width + sx_center];
+
+    if (tx == 0) {
+        int sx_left = max(0, min(gx - 1, width - 1));
+        s_data[ty][0] = src[static_cast<size_t>(sy_center) * width + sx_left];
+    }
+    if (tx == TILE_W - 1) {
+        int sx_right = max(0, min(gx + 1, width - 1));
+        s_data[ty][TILE_W + 1] = src[static_cast<size_t>(sy_center) * width + sx_right];
+    }
+    __syncthreads();
+
+    if (gx < width && gy < height) {
+        dst[static_cast<size_t>(gy) * width + gx] =
+            tw[0] * s_data[ty][tx] + tw[1] * s_data[ty][tx + 1] + tw[2] * s_data[ty][tx + 2];
+    }
+}
+
+static __global__ void smooth_tensor_tiled_vert(const float* __restrict__ src,
+                                                float* __restrict__ dst,
+                                                int width, int height) {
+    __shared__ float s_data[TILE_H + 2][TILE_W];
+    const float tw[3] = {0.25f, 0.5f, 0.25f};
+
+    int tx = threadIdx.x;
+    int ty = threadIdx.y;
+    int gx = blockIdx.x * TILE_W + tx;
+    int gy = blockIdx.y * TILE_H + ty;
+
+    int sx_center = max(0, min(gx, width - 1));
+    int sy_center = max(0, min(gy, height - 1));
+    s_data[ty + 1][tx] = src[static_cast<size_t>(sy_center) * width + sx_center];
+
+    if (ty == 0) {
+        int sy_top = max(0, min(gy - 1, height - 1));
+        s_data[0][tx] = src[static_cast<size_t>(sy_top) * width + sx_center];
+    }
+    if (ty == TILE_H - 1) {
+        int sy_bot = max(0, min(gy + 1, height - 1));
+        s_data[TILE_H + 1][tx] = src[static_cast<size_t>(sy_bot) * width + sx_center];
+    }
+    __syncthreads();
+
+    if (gx < width && gy < height) {
+        dst[static_cast<size_t>(gy) * width + gx] =
+            tw[0] * s_data[ty][tx] + tw[1] * s_data[ty + 1][tx] + tw[2] * s_data[ty + 2][tx];
     }
 }
 

@@ -1,4 +1,4 @@
-// File: v1_pipeline.cu
+﻿// File: v1_pipeline.cu
 // Tác giả: Nhóm 17 - TriCore (Huỳnh Trọng Viên, Cao Quốc Tuấn, Nguyễn Kim Quốc)
 // Tham khảo: NVIDIA CUDA C Programming Guide, Thrust Library
 // Mục đích: Cài đặt hàm điều phối run_v1 cho phiên bản CUDA cơ bản (Global Memory) — toàn bộ 6 giai đoạn chạy trên GPU
@@ -101,8 +101,8 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
         if (d_canvas) cudaFree(d_canvas);
     };
 
-    CUDA_CHECK(cudaMalloc(&d_imgA, sizeA * 3));
-    CUDA_CHECK(cudaMalloc(&d_imgB, sizeB * 3));
+    CUDA_CHECK(cudaMalloc(&d_imgA, sizeA * A.channels));
+    CUDA_CHECK(cudaMalloc(&d_imgB, sizeB * B.channels));
     CUDA_CHECK(cudaMalloc(&d_grayA, sizeA));
     CUDA_CHECK(cudaMalloc(&d_grayB, sizeB));
     CUDA_CHECK(cudaMalloc(&d_blurA, sizeA));
@@ -118,8 +118,8 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
     // Sao chép H2D: Ảnh đầu vào A & B
     // -------------------------------------------------------------------------
     timer.begin(0);
-    CUDA_CHECK(cudaMemcpy(d_imgA, A.data.data(), sizeA * 3, cudaMemcpyHostToDevice));
-    CUDA_CHECK(cudaMemcpy(d_imgB, B.data.data(), sizeB * 3, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_imgA, A.data.data(), sizeA * A.channels, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_imgB, B.data.data(), sizeB * B.channels, cudaMemcpyHostToDevice));
     timer.end(0);
     times.h2d_ms = timer.elapsed_ms(0);
 
@@ -131,8 +131,8 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
     dim3 gridA((A.width + 15) / 16, (A.height + 15) / 16);
     dim3 gridB((B.width + 15) / 16, (B.height + 15) / 16);
 
-    to_gray_kernel<<<gridA, block>>>(d_imgA, d_grayA, A.width, A.height, 3);
-    to_gray_kernel<<<gridB, block>>>(d_imgB, d_grayB, B.width, B.height, 3);
+    to_gray_kernel<<<gridA, block>>>(d_imgA, d_grayA, A.width, A.height, A.channels);
+    to_gray_kernel<<<gridB, block>>>(d_imgB, d_grayB, B.width, B.height, B.channels);
 
     gaussian_blur_horiz_kernel<<<gridA, block>>>(d_grayA, d_temp_float, A.width, A.height, gw);
     gaussian_blur_vert_kernel<<<gridA, block>>>(d_temp_float, d_blurA, A.width, A.height, gw);
@@ -331,7 +331,7 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
         d_imgB, B.width, B.height,
         d_canvas, canvas_w, canvas_h,
         origin_x, origin_y, d_H_inv, params.blend_mode,
-        params.cylindrical, focal, cx, cy);
+        params.cylindrical, focal, cx, cy, A.channels, B.channels);
     timer.end(6);
     times.stage6_warp_blend_ms = timer.elapsed_ms(6);
 
