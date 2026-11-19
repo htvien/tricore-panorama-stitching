@@ -8,8 +8,6 @@
 
 | MSSV | Họ và Tên | Vai Trò & Giai Đoạn Đảm Nhiệm | Phạm Vi Triển Khai Chi Tiết |
 | :--- | :--- | :--- | :--- |
-| `23120403` | **Huỳnh Trọng Viên** | **Giai đoạn 6 & Kiến trúc CUDA** | • Tính toán biên canvas và ma trận tịnh tiến offset.<br>• Phép biến đổi ngược (Inverse Warping) và nội suy song tuyến (Bilinear Interpolation).<br>• Hòa trộn feathering dải mềm (Linear Weight Alpha Blending).<br>• Thiết kế kiến trúc tổng thể V1-V3, Dispatcher, hệ thống đo lường hiệu năng (Benchmark 240 bản ghi) và Nsight Systems profiling. |
-| `23120390` | **Cao Quốc Tuấn** | **Giai đoạn 1 - 3 & Tiled Memory** | • Chuyển đổi không gian màu sang mức xám (Grayscale Luminance).<br>• Lọc mờ Gaussian 2D 5-tap tách rời (Separable Convolution).<br>• Phát hiện điểm đặc trưng Harris Corner Response & Non-Maximum Suppression (NMS 5×5, $K=2000$).<br>• Trích xuất vector đặc trưng BRIEF-like 256-bit.<br>• Thiết kế nhân CUDA Tiled Shared Memory với vùng biên Halo cho Stage 1 và Stage 2 (V2). |
 | `23120347` | **Nguyễn Kim Quốc** | **Giai đoạn 4 - 5 & CUDA Streams** | • Đối sánh vector đặc trưng bằng khoảng cách Hamming kết hợp chỉ lệnh tăng tốc `__popcll`.<br>• Bộ lọc kiểm tra tỉ số Lowe (Lowe's Ratio Test $0.75$) và đối sánh chéo hai chiều (Cross-Consistency Check).<br>• Thuật toán RANSAC ước lượng Homography (2000 vòng lặp, ngưỡng 3.0 px, Direct Linear Transform SVD-free).<br>• Thiết kế cơ chế bất đồng bộ CUDA Streams đa luồng và bộ nhớ ghim Pinned Host Memory (V3). |
 | `23120390` | **Cao Quốc Tuấn** | **Giai đoạn 1 - 3 & Tiled Memory** | • Chuyển đổi không gian màu sang mức xám (Grayscale Luminance).<br>• Lọc mờ Gaussian 2D 5-tap tách rời (Separable Convolution).<br>• Phát hiện điểm đặc trưng Harris Corner Response & Non-Maximum Suppression (NMS 5×5, $K=2000$).<br>• Trích xuất vector đặc trưng BRIEF-like 256-bit.<br>• Thiết kế nhân CUDA Tiled Shared Memory với vùng biên Halo cho Stage 1 và Stage 2 (V2). |
 | `23120403` | **Huỳnh Trọng Viên** | **Giai đoạn 6 & Kiến trúc CUDA** | • Tính toán biên canvas và ma trận tịnh tiến offset.<br>• Phép biến đổi ngược (Inverse Warping) và nội suy song tuyến (Bilinear Interpolation).<br>• Hòa trộn feathering dải mềm (Linear Weight Alpha Blending).<br>• Thiết kế kiến trúc tổng thể V1-V3, Dispatcher, hệ thống đo lường hiệu năng (Benchmark 240 bản ghi) và Nsight Systems profiling. |
@@ -55,9 +53,7 @@ tricore-panorama-stitching/
 │   ├── verify_dump.h/.cpp                # Hàm trích xuất tạo tác trung gian phục vụ kiểm định vi phân
 │   ├── eval_homography.h/.cpp            # Bộ thẩm định sai số Homography trên ảnh tổng hợp (Synthetic)
 │   ├── scripts/
-│   │   ├── verify_versions.py            # Script kiểm định vi phân tính đúng đắn giữa các phiên bản
-│   │   ├── compare_projections.py        # So sánh phép chiếu phẳng (planar) vs mặt trụ (cylindrical)
-│   │   └── report_visuals.py             # Công cụ trực quan hóa sơ đồ và kết quả
+│   │   └── verify_versions.py            # Script kiểm định vi phân tính đúng đắn giữa các phiên bản
 │   └── tests/                            # Các bài kiểm thử đơn vị C++ và kiểm thử hồi quy CLI
 ├── include/                              # Thư viện header-only bên thứ ba (stb_image.h, stb_image_write.h)
 ├── notebook/
