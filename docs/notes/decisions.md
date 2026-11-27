@@ -1,4 +1,4 @@
-# NHẬT KÝ QUYẾT ĐỊNH THIẾT KẾ (DESIGN DECISIONS) — CSC14120 NHÓM 17
+# NHẬT KÝ QUYẾT ĐỊNH THIẾT KẾ (DESIGN DECISIONS) - CSC14120 NHÓM 17
 
 > Tài liệu ghi nhận các quyết định kỹ thuật quan trọng của nhóm trong quá trình chuyển dịch từ V0 (CPU tuần tự) sang V1, V2, V3 (CUDA tối ưu hóa). Mọi quyết định đều có ngày tháng, người đề xuất/thực hiện, lý do kỹ thuật và đối chiếu với quy tắc của môn học.
 

@@ -1,9 +1,5 @@
 """Đồ thị và trực quan hóa cho notebook báo cáo, giữ đúng tỉ lệ và toàn bộ panorama.
-
-Tác giả: Nhóm 17 TriCore; hỗ trợ trình bày bởi AI.
-
-Ảnh chỉ được thu nhỏ *cho mục đích hiển thị trong notebook* (các tệp PNG trong results/stitched/
-vẫn giữ nguyên độ phân giải gốc) giúp dung lượng notebook nhẹ, dễ nộp bài.
+Tác giả: Nhóm 17 TriCore.
 """
 from pathlib import Path
 
@@ -37,8 +33,8 @@ def show_stitch_case(left, right, panorama, title, details=''):
     height = min(13, max(6, 12*(input_ratio+output_ratio)+1.4))
     figure = plt.figure(figsize=(12, height), layout='constrained', dpi=80)
     grid = figure.add_gridspec(2, 2, height_ratios=[input_ratio, output_ratio])
-    for axis, image, size, label in [(figure.add_subplot(grid[0, 0]), a, a_size, 'A — trái'),
-                                     (figure.add_subplot(grid[0, 1]), b, b_size, 'B — phải')]:
+    for axis, image, size, label in [(figure.add_subplot(grid[0, 0]), a, a_size, 'A - trái'),
+                                     (figure.add_subplot(grid[0, 1]), b, b_size, 'B - phải')]:
         axis.imshow(image, interpolation='bilinear', aspect='equal')
         axis.set_title(f'{label} | {size[0]}×{size[1]}', fontsize=10)
         axis.axis('off')
@@ -48,7 +44,7 @@ def show_stitch_case(left, right, panorama, title, details=''):
         axis.imshow(result, interpolation='bilinear', aspect='equal')
         axis.set_title(f'Panorama đầy đủ | {result_size[0]}×{result_size[1]} (hiển thị thu nhỏ)', fontsize=10)
     else:
-        axis.text(0.5, 0.5, 'Không có panorama hợp lệ — xem log, không dùng ảnh thay thế',
+        axis.text(0.5, 0.5, 'Không có panorama hợp lệ - xem log, không dùng ảnh thay thế',
                   ha='center', va='center', transform=axis.transAxes, wrap=True)
     axis.axis('off')
     figure.suptitle(title + ('\n'+details if details else ''), fontsize=13)
@@ -85,7 +81,7 @@ def show_matches(left, right, matches_csv, title, max_lines=120, seed=7):
     axis.plot([], [], color='#2e7d32', label=f'inlier ({len(inliers)})')
     axis.plot([], [], color='#e53935', label=f'outlier ({len(outliers)})')
     axis.legend(loc='lower center', ncol=2, frameon=True)
-    axis.set_title(f'{title} — tối đa {max_lines} đường/nhóm được vẽ', fontsize=11)
+    axis.set_title(f'{title} - tối đa {max_lines} đường/nhóm được vẽ', fontsize=11)
     plt.show(); plt.close(figure)
 
 
@@ -113,9 +109,9 @@ def draw_pipeline():
         axis.text(x+0.9, 1.67, body, ha='center', va='center', fontsize=8.5)
         if index:
             axis.add_patch(FancyArrowPatch((x-0.33, 1.95), (x-0.02, 1.95), arrowstyle='-|>', mutation_scale=14, color='#37474f'))
-    axis.text(3.35, 3.35, 'Stage 1–3: chạy độc lập trên từng ảnh (A và B)', ha='center', fontsize=10, color='#0d47a1')
+    axis.text(3.35, 3.35, 'Stage 1-3: chạy độc lập trên từng ảnh (A và B)', ha='center', fontsize=10, color='#0d47a1')
     axis.plot([0.25, 6.45], [3.05, 3.05], color='#0d47a1', lw=2)
-    axis.text(9.7, 3.35, 'Stage 4–6: cần dữ liệu của cả hai ảnh', ha='center', fontsize=10, color='#e65100')
+    axis.text(9.7, 3.35, 'Stage 4-6: cần dữ liệu của cả hai ảnh', ha='center', fontsize=10, color='#e65100')
     axis.plot([6.55, 12.9], [3.05, 3.05], color='#e65100', lw=2)
     axis.text(6.5, 0.55, 'Ảnh A (tham chiếu) và ảnh B → H (B→A) → panorama', ha='center', fontsize=10, style='italic')
     plt.show(); plt.close(figure)

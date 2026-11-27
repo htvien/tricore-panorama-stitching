@@ -7,7 +7,7 @@ import tempfile
 
 def main():
     binary = Path(sys.argv[1]).resolve()
-    root = Path(__file__).resolve().parents[1]
+    root = next(p for p in Path(__file__).resolve().parents if (p / 'src/main.cu').is_file())
     with tempfile.TemporaryDirectory(prefix='tricore_cli_') as temp:
         output = Path(temp)/'panorama.png'
         base = [str(binary), 'data/benchmark/bedroom_left_1280.jpg',

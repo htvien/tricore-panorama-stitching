@@ -1,5 +1,5 @@
-﻿// File: v2_pipeline.cu
-// Tác giả: Nhóm 17 - TriCore (Huỳnh Trọng Viên, Cao Quốc Tuấn, Nguyễn Kim Quốc)
+// File: v2_pipeline.cu
+// Tác giả: Nhóm 17 - TriCore
 // Tham khảo: NVIDIA CUDA C Programming Guide (Shared Memory Tiling & Coalescing), Thrust Library
 // Mục đích: Phiên bản V2 tối ưu hóa bộ nhớ: Shared Memory Tiling + Halo cho lọc không gian (Gauss, Sobel),
 //           Tiled Shared Memory cho All-Pairs Hamming Matching (Stage 4) và truy cập kết hợp (Coalesced Access)
@@ -63,10 +63,6 @@ bool run_v2(const Image& A, const Image& B, Image& out, const Params& params, St
 
     GaussWeights5 gw = compute_gauss_weights(params.blur_sigma);
     int2* d_pattern = nullptr;
-    CUDA_CHECK(cudaMalloc(&d_pattern, 512 * sizeof(int2)));
-    auto h_pattern = generate_brief_pattern(params.patch_size);
-    CUDA_CHECK(cudaMemcpy(d_pattern, h_pattern.data(), 512 * sizeof(int2), cudaMemcpyHostToDevice));
-
     size_t sizeA = static_cast<size_t>(A.width) * A.height;
     size_t sizeB = static_cast<size_t>(B.width) * B.height;
     size_t max_pixels = std::max(sizeA, sizeB);
@@ -78,38 +74,51 @@ bool run_v2(const Image& A, const Image& B, Image& out, const Params& params, St
     float *d_sxx = nullptr, *d_syy = nullptr, *d_sxy = nullptr;
     float *d_response = nullptr;
 
-    int max_cands = 50000;
+    int max_cands = compute_max_nms_candidates(max_pixels);
     uint64_t *d_keys = nullptr;
     Keypoint *d_cands = nullptr;
     int *d_cand_count = nullptr;
     Keypoint *d_kptsA = nullptr, *d_kptsB = nullptr;
     Descriptor *d_descA = nullptr, *d_descB = nullptr;
+    int *d_best_idx = nullptr, *d_best_dist = nullptr, *d_rev_best = nullptr;
     double *d_H_inv = nullptr;
     uint8_t *d_canvas = nullptr;
 
     auto cleanup_all = [&]() {
-        if (d_imgA) cudaFree(d_imgA);
-        if (d_imgB) cudaFree(d_imgB);
-        if (d_grayA) cudaFree(d_grayA);
-        if (d_grayB) cudaFree(d_grayB);
-        if (d_blurA) cudaFree(d_blurA);
-        if (d_blurB) cudaFree(d_blurB);
-        if (d_temp_float) cudaFree(d_temp_float);
-        if (d_sxx) cudaFree(d_sxx);
-        if (d_syy) cudaFree(d_syy);
-        if (d_sxy) cudaFree(d_sxy);
-        if (d_response) cudaFree(d_response);
-        if (d_keys) cudaFree(d_keys);
-        if (d_cands) cudaFree(d_cands);
-        if (d_cand_count) cudaFree(d_cand_count);
-        if (d_kptsA) cudaFree(d_kptsA);
-        if (d_kptsB) cudaFree(d_kptsB);
-        if (d_descA) cudaFree(d_descA);
-        if (d_descB) cudaFree(d_descB);
-        if (d_pattern) cudaFree(d_pattern);
-        if (d_H_inv) cudaFree(d_H_inv);
-        if (d_canvas) cudaFree(d_canvas);
+        if (d_imgA) { cudaFree(d_imgA); d_imgA = nullptr; }
+        if (d_imgB) { cudaFree(d_imgB); d_imgB = nullptr; }
+        if (d_grayA) { cudaFree(d_grayA); d_grayA = nullptr; }
+        if (d_grayB) { cudaFree(d_grayB); d_grayB = nullptr; }
+        if (d_blurA) { cudaFree(d_blurA); d_blurA = nullptr; }
+        if (d_blurB) { cudaFree(d_blurB); d_blurB = nullptr; }
+        if (d_temp_float) { cudaFree(d_temp_float); d_temp_float = nullptr; }
+        if (d_sxx) { cudaFree(d_sxx); d_sxx = nullptr; }
+        if (d_syy) { cudaFree(d_syy); d_syy = nullptr; }
+        if (d_sxy) { cudaFree(d_sxy); d_sxy = nullptr; }
+        if (d_response) { cudaFree(d_response); d_response = nullptr; }
+        if (d_keys) { cudaFree(d_keys); d_keys = nullptr; }
+        if (d_cands) { cudaFree(d_cands); d_cands = nullptr; }
+        if (d_cand_count) { cudaFree(d_cand_count); d_cand_count = nullptr; }
+        if (d_kptsA) { cudaFree(d_kptsA); d_kptsA = nullptr; }
+        if (d_kptsB) { cudaFree(d_kptsB); d_kptsB = nullptr; }
+        if (d_descA) { cudaFree(d_descA); d_descA = nullptr; }
+        if (d_descB) { cudaFree(d_descB); d_descB = nullptr; }
+        if (d_best_idx) { cudaFree(d_best_idx); d_best_idx = nullptr; }
+        if (d_best_dist) { cudaFree(d_best_dist); d_best_dist = nullptr; }
+        if (d_rev_best) { cudaFree(d_rev_best); d_rev_best = nullptr; }
+        if (d_pattern) { cudaFree(d_pattern); d_pattern = nullptr; }
+        if (d_H_inv) { cudaFree(d_H_inv); d_H_inv = nullptr; }
+        if (d_canvas) { cudaFree(d_canvas); d_canvas = nullptr; }
     };
+
+    struct CleanupGuard {
+        decltype(cleanup_all)& fn;
+        ~CleanupGuard() { fn(); }
+    } guard{cleanup_all};
+
+    CUDA_CHECK(cudaMalloc(&d_pattern, 512 * sizeof(int2)));
+    auto h_pattern = generate_brief_pattern(params.patch_size);
+    CUDA_CHECK(cudaMemcpy(d_pattern, h_pattern.data(), 512 * sizeof(int2), cudaMemcpyHostToDevice));
 
     CUDA_CHECK(cudaMalloc(&d_imgA, sizeA * A.channels));
     CUDA_CHECK(cudaMalloc(&d_imgB, sizeB * B.channels));
@@ -140,12 +149,12 @@ bool run_v2(const Image& A, const Image& B, Image& out, const Params& params, St
     to_gray_kernel<<<gridB, block>>>(d_imgB, d_grayB, B.width, B.height, B.channels);
     CHECK_LAST_CUDA_ERROR("to_gray_kernel");
 
-    gaussian_blur_tiled_horiz_kernel<<<gridA, block>>>(d_grayA, d_temp_float, A.width, A.height, gw);
-    gaussian_blur_tiled_vert_kernel<<<gridA, block>>>(d_temp_float, d_blurA, A.width, A.height, gw);
+    launch_gaussian_blur_tiled(d_grayA, d_temp_float, d_blurA, A.width, A.height, gridA, block,
+                               params.blur_sigma, params.blur_radius, gw);
     CHECK_LAST_CUDA_ERROR("gaussian_blur_tiled_A");
 
-    gaussian_blur_tiled_horiz_kernel<<<gridB, block>>>(d_grayB, d_temp_float, B.width, B.height, gw);
-    gaussian_blur_tiled_vert_kernel<<<gridB, block>>>(d_temp_float, d_blurB, B.width, B.height, gw);
+    launch_gaussian_blur_tiled(d_grayB, d_temp_float, d_blurB, B.width, B.height, gridB, block,
+                               params.blur_sigma, params.blur_radius, gw);
     CHECK_LAST_CUDA_ERROR("gaussian_blur_tiled_B");
     timer.end(1);
     times.stage1_gray_blur_ms = timer.elapsed_ms(1);
@@ -162,6 +171,10 @@ bool run_v2(const Image& A, const Image& B, Image& out, const Params& params, St
     const int margin = std::max(1 + nms_radius, desc_margin);
 
     auto extract_keypoints_v2 = [&](uint8_t* d_blur, int w, int h, dim3 grid, std::vector<Keypoint>& out_kpts) -> bool {
+        if (params.max_keypoints <= 0) {
+            out_kpts.clear();
+            return false;
+        }
         sobel_tensor_tiled_kernel<<<grid, block>>>(d_blur, d_sxx, d_syy, d_sxy, w, h);
         CHECK_LAST_CUDA_ERROR("sobel_tensor_tiled_kernel");
 
@@ -178,7 +191,7 @@ bool run_v2(const Image& A, const Image& B, Image& out, const Params& params, St
 
         // Tham khảo: Thrust Library (NVIDIA CUDA Toolkit) cho phép tìm cực đại và sắp xếp khóa 64-bit
         thrust::device_ptr<float> dev_resp(d_response);
-        float r_max = thrust::reduce(thrust::device, dev_resp, dev_resp + (w * h), 0.0f, thrust::maximum<float>());
+        float r_max = thrust::reduce(thrust::device, dev_resp, dev_resp + (static_cast<size_t>(w) * h), 0.0f, thrust::maximum<float>());
 
         if (r_max <= 0.0f) {
             std::fprintf(stderr, "[Warn V2] Maximum Harris response <= 0.0 for %dx%d\n", w, h);
@@ -267,8 +280,10 @@ bool run_v2(const Image& A, const Image& B, Image& out, const Params& params, St
     // Stage 4 (Tiled Shared Memory All-Pairs Hamming Matching)
     timer.begin(4);
     std::vector<Match> matches;
-    if (kptsA.size() > 0 && kptsB.size() >= 2) {
-        int *d_best_idx = nullptr, *d_best_dist = nullptr, *d_rev_best = nullptr;
+    const bool ratio_valid = std::isfinite(params.match_ratio_threshold) &&
+                             params.match_ratio_threshold > 0.0f &&
+                             params.match_ratio_threshold <= 1.0f;
+    if (ratio_valid && kptsA.size() > 0 && kptsB.size() >= 2) {
         CUDA_CHECK(cudaMalloc(&d_best_idx, kptsA.size() * sizeof(int)));
         CUDA_CHECK(cudaMalloc(&d_best_dist, kptsA.size() * sizeof(int)));
         CUDA_CHECK(cudaMalloc(&d_rev_best, kptsB.size() * sizeof(int)));
@@ -298,7 +313,9 @@ bool run_v2(const Image& A, const Image& B, Image& out, const Params& params, St
                 matches.emplace_back(static_cast<int>(i), bj, static_cast<float>(h_best_dist[i]));
             }
         }
-        CUDA_CHECK(cudaFree(d_best_idx)); CUDA_CHECK(cudaFree(d_best_dist)); CUDA_CHECK(cudaFree(d_rev_best));
+        CUDA_CHECK(cudaFree(d_best_idx)); d_best_idx = nullptr;
+        CUDA_CHECK(cudaFree(d_best_dist)); d_best_dist = nullptr;
+        CUDA_CHECK(cudaFree(d_rev_best)); d_rev_best = nullptr;
     }
     timer.end(4);
     times.stage4_matching_ms = timer.elapsed_ms(4);

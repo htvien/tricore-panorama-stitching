@@ -24,25 +24,33 @@ if _repo_root not in sys.path:
     sys.path.insert(0, _repo_root)
 
 from PIL import Image, ImageDraw
-from src.scripts.midterm_workflow import ROOT, CORE, command
+from scripts.final_workflow import ROOT, CORE_V0, CUDA_SOURCES, run_cmd
 
 
 def build(directory):
     compiler = shutil.which('nvcc') or shutil.which('g++') or shutil.which('clang++')
     if not compiler:
         raise RuntimeError('Need nvcc, g++ or clang++ in PATH.')
+    is_nvcc = Path(compiler).stem == 'nvcc'
     suffix = '.exe' if os.name == 'nt' else ''
-    flags = [compiler, '-std=c++17', '-O2', '-Iinclude', '-Isrc']
+    opt_flag = '-O3' if is_nvcc else '-O2'
+    flags = [compiler, '-std=c++17', opt_flag, '-Iinclude', '-Isrc']
     binary = directory / ('stitch' + suffix)
-    lang = [] if Path(compiler).stem == 'nvcc' else ['-x', 'c++']
-    command(flags + lang + ['src/main.cu', 'src/stb_impl.cpp', *CORE, '-o', binary])
+    if is_nvcc:
+        main_flags = flags + ['--fmad=false', '-Wno-deprecated-gpu-targets', '-DTRICORE_CUDA_AVAILABLE=1']
+        run_cmd(main_flags + ['src/main.cu', *CORE_V0, *CUDA_SOURCES, '-o', binary])
+    else:
+        main_flags = flags + ['-x', 'c++', '-DTRICORE_CUDA_AVAILABLE=0']
+        run_cmd(main_flags + ['src/main.cu', *CORE_V0, '-o', binary])
+    test_flags = [compiler, '-std=c++17', '-O2', '-Iinclude', '-Isrc'] + ([] if is_nvcc else ['-x', 'c++'])
     for name, sources in [
-        ('stage13_smoke_test', ['src/tests/stage13_smoke_test.cpp', 'src/v0_stage1_3.cpp']),
-        ('stage45_test', ['src/tests/stage45_test.cpp', 'src/v0_stage4_5.cpp']),
-        ('stage45_pipeline_test', ['src/tests/stage45_pipeline_test.cpp', *CORE])]:
+        ('stage13_smoke_test', ['tests/stage13_smoke_test.cpp', 'src/v0_stage1_3.cpp']),
+        ('stage45_test', ['tests/stage45_test.cpp', 'src/v0_stage4_5.cpp']),
+        ('stage45_pipeline_test', ['tests/stage45_pipeline_test.cpp', *CORE_V0]),
+        ('numerical_regression_test', ['tests/numerical_regression_test.cpp', *CORE_V0])]:
         test = directory / (name + suffix)
-        command(flags + sources + ['-o', test])
-        command([test])
+        run_cmd(test_flags + sources + ['-o', test])
+        run_cmd([test])
     return binary
 
 
@@ -75,7 +83,7 @@ def main():
             stem = f'{site}_{args.width}_{mode}'
             output = directory/f'{stem}.png'
             opts = ['--focal-px', str(focal)] if mode == 'cylindrical' else []
-            result = command([binary.resolve(), *paths, output, '--version', '0', '--runs', '1',
+            result = run_cmd([binary.resolve(), *paths, output, '--version', '0', '--runs', '1',
                               '--projection', mode, *opts], show=False, must_succeed=False)
             (directory/f'{stem}.log').write_text(result.stdout+result.stderr, encoding='utf-8')
             result.check_returncode()
@@ -114,6 +122,7 @@ def main():
                   source_sha256={str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                                  for p in sorted((ROOT/'src').glob('*')) if p.is_file()},
                   rows=rows)
+    (directory / 'comparison.json').write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
     try:
         rel = (directory / "comparison.png").relative_to(ROOT)
         print('Gallery:', rel.as_posix())

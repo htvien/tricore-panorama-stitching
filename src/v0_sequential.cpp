@@ -86,6 +86,9 @@ bool run_v0(const Image& A, const Image& B, Image& out, const Params& params, St
     // Thời gian end-to-end bao gồm điều phối/cấp phát giữa các giai đoạn, nhưng
     // không tính thời gian đọc/ghi đĩa I/O và in chẩn đoán. Tổng các stage vẫn truy xuất được.
     times.total_ms = std::chrono::duration<double, std::milli>(Clock::now()-total_start).count();
+    times.kernel_total_ms = times.stage1_gray_blur_ms + times.stage2_keypoint_ms +
+                            times.stage3_descriptor_ms + times.stage4_matching_ms +
+                            times.stage5_homography_ms + times.stage6_warp_blend_ms;
     std::cout << "[Geometry] keypoints=" << kptsA.size() << "/" << kptsB.size()
               << " matches=" << matches.size() << " inliers=" << inliers.size() << "\n";
     std::cout << "[Geometry] H (B -> A):";

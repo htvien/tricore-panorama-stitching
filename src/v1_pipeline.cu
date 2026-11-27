@@ -1,7 +1,7 @@
-﻿// File: v1_pipeline.cu
-// Tác giả: Nhóm 17 - TriCore (Huỳnh Trọng Viên, Cao Quốc Tuấn, Nguyễn Kim Quốc)
+// File: v1_pipeline.cu
+// Tác giả: Nhóm 17 - TriCore
 // Tham khảo: NVIDIA CUDA C Programming Guide, Thrust Library
-// Mục đích: Cài đặt hàm điều phối run_v1 cho phiên bản CUDA cơ bản (Global Memory) — toàn bộ 6 giai đoạn chạy trên GPU
+// Mục đích: Cài đặt hàm điều phối run_v1 cho phiên bản CUDA cơ bản (Global Memory) - toàn bộ 6 giai đoạn chạy trên GPU
 
 #include "versions.h"
 #include "v0_stages.h"
@@ -22,6 +22,15 @@
 #include <thrust/execution_policy.h>
 #include <thrust/reduce.h>
 #endif
+
+#define CHECK_LAST_CUDA_ERROR_V1(msg) do { \
+    cudaError_t _err = cudaGetLastError(); \
+    if (_err != cudaSuccess) { \
+        std::fprintf(stderr, "[CUDA KERNEL ERROR] %s at %s:%d: %s\n", \
+                     msg, __FILE__, __LINE__, cudaGetErrorString(_err)); \
+        return false; \
+    } \
+} while (0)
 
 namespace tricore {
 
@@ -53,14 +62,6 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
 
     GaussWeights5 gw = compute_gauss_weights(params.blur_sigma);
     int2* d_pattern = nullptr;
-    CUDA_CHECK(cudaMalloc(&d_pattern, 512 * sizeof(int2)));
-    auto h_pattern = generate_brief_pattern(params.patch_size);
-    CUDA_CHECK(cudaMemcpy(d_pattern, h_pattern.data(), 512 * sizeof(int2), cudaMemcpyHostToDevice));
-
-    size_t sizeA = static_cast<size_t>(A.width) * A.height;
-    size_t sizeB = static_cast<size_t>(B.width) * B.height;
-    size_t max_pixels = std::max(sizeA, sizeB);
-
     uint8_t *d_imgA = nullptr, *d_imgB = nullptr;
     uint8_t *d_grayA = nullptr, *d_grayB = nullptr;
     uint8_t *d_blurA = nullptr, *d_blurB = nullptr;
@@ -68,38 +69,55 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
     float *d_sxx = nullptr, *d_syy = nullptr, *d_sxy = nullptr;
     float *d_response = nullptr;
 
-    int max_cands = 50000;
+    size_t sizeA = static_cast<size_t>(A.width) * A.height;
+    size_t sizeB = static_cast<size_t>(B.width) * B.height;
+    size_t max_pixels = std::max(sizeA, sizeB);
+    int max_cands = compute_max_nms_candidates(max_pixels);
+
     uint64_t *d_keys = nullptr;
     Keypoint *d_cands = nullptr;
     int *d_cand_count = nullptr;
     Keypoint *d_kptsA = nullptr, *d_kptsB = nullptr;
     Descriptor *d_descA = nullptr, *d_descB = nullptr;
+    int *d_best_idx = nullptr, *d_best_dist = nullptr, *d_rev_best = nullptr;
     double *d_H_inv = nullptr;
     uint8_t *d_canvas = nullptr;
 
     auto cleanup_all = [&]() {
-        if (d_imgA) cudaFree(d_imgA);
-        if (d_imgB) cudaFree(d_imgB);
-        if (d_grayA) cudaFree(d_grayA);
-        if (d_grayB) cudaFree(d_grayB);
-        if (d_blurA) cudaFree(d_blurA);
-        if (d_blurB) cudaFree(d_blurB);
-        if (d_temp_float) cudaFree(d_temp_float);
-        if (d_sxx) cudaFree(d_sxx);
-        if (d_syy) cudaFree(d_syy);
-        if (d_sxy) cudaFree(d_sxy);
-        if (d_response) cudaFree(d_response);
-        if (d_keys) cudaFree(d_keys);
-        if (d_cands) cudaFree(d_cands);
-        if (d_cand_count) cudaFree(d_cand_count);
-        if (d_kptsA) cudaFree(d_kptsA);
-        if (d_kptsB) cudaFree(d_kptsB);
-        if (d_descA) cudaFree(d_descA);
-        if (d_descB) cudaFree(d_descB);
-        if (d_pattern) cudaFree(d_pattern);
-        if (d_H_inv) cudaFree(d_H_inv);
-        if (d_canvas) cudaFree(d_canvas);
+        if (d_imgA) { cudaFree(d_imgA); d_imgA = nullptr; }
+        if (d_imgB) { cudaFree(d_imgB); d_imgB = nullptr; }
+        if (d_grayA) { cudaFree(d_grayA); d_grayA = nullptr; }
+        if (d_grayB) { cudaFree(d_grayB); d_grayB = nullptr; }
+        if (d_blurA) { cudaFree(d_blurA); d_blurA = nullptr; }
+        if (d_blurB) { cudaFree(d_blurB); d_blurB = nullptr; }
+        if (d_temp_float) { cudaFree(d_temp_float); d_temp_float = nullptr; }
+        if (d_sxx) { cudaFree(d_sxx); d_sxx = nullptr; }
+        if (d_syy) { cudaFree(d_syy); d_syy = nullptr; }
+        if (d_sxy) { cudaFree(d_sxy); d_sxy = nullptr; }
+        if (d_response) { cudaFree(d_response); d_response = nullptr; }
+        if (d_keys) { cudaFree(d_keys); d_keys = nullptr; }
+        if (d_cands) { cudaFree(d_cands); d_cands = nullptr; }
+        if (d_cand_count) { cudaFree(d_cand_count); d_cand_count = nullptr; }
+        if (d_kptsA) { cudaFree(d_kptsA); d_kptsA = nullptr; }
+        if (d_kptsB) { cudaFree(d_kptsB); d_kptsB = nullptr; }
+        if (d_descA) { cudaFree(d_descA); d_descA = nullptr; }
+        if (d_descB) { cudaFree(d_descB); d_descB = nullptr; }
+        if (d_best_idx) { cudaFree(d_best_idx); d_best_idx = nullptr; }
+        if (d_best_dist) { cudaFree(d_best_dist); d_best_dist = nullptr; }
+        if (d_rev_best) { cudaFree(d_rev_best); d_rev_best = nullptr; }
+        if (d_pattern) { cudaFree(d_pattern); d_pattern = nullptr; }
+        if (d_H_inv) { cudaFree(d_H_inv); d_H_inv = nullptr; }
+        if (d_canvas) { cudaFree(d_canvas); d_canvas = nullptr; }
     };
+
+    struct CleanupGuard {
+        decltype(cleanup_all)& fn;
+        ~CleanupGuard() { fn(); }
+    } guard{cleanup_all};
+
+    CUDA_CHECK(cudaMalloc(&d_pattern, 512 * sizeof(int2)));
+    auto h_pattern = generate_brief_pattern(params.patch_size);
+    CUDA_CHECK(cudaMemcpy(d_pattern, h_pattern.data(), 512 * sizeof(int2), cudaMemcpyHostToDevice));
 
     CUDA_CHECK(cudaMalloc(&d_imgA, sizeA * A.channels));
     CUDA_CHECK(cudaMalloc(&d_imgB, sizeB * B.channels));
@@ -133,12 +151,15 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
 
     to_gray_kernel<<<gridA, block>>>(d_imgA, d_grayA, A.width, A.height, A.channels);
     to_gray_kernel<<<gridB, block>>>(d_imgB, d_grayB, B.width, B.height, B.channels);
+    CHECK_LAST_CUDA_ERROR_V1("to_gray_kernel");
 
-    gaussian_blur_horiz_kernel<<<gridA, block>>>(d_grayA, d_temp_float, A.width, A.height, gw);
-    gaussian_blur_vert_kernel<<<gridA, block>>>(d_temp_float, d_blurA, A.width, A.height, gw);
+    launch_gaussian_blur_v1(d_grayA, d_temp_float, d_blurA, A.width, A.height, gridA, block,
+                            params.blur_sigma, params.blur_radius, gw);
+    CHECK_LAST_CUDA_ERROR_V1("gaussian_blur_A");
 
-    gaussian_blur_horiz_kernel<<<gridB, block>>>(d_grayB, d_temp_float, B.width, B.height, gw);
-    gaussian_blur_vert_kernel<<<gridB, block>>>(d_temp_float, d_blurB, B.width, B.height, gw);
+    launch_gaussian_blur_v1(d_grayB, d_temp_float, d_blurB, B.width, B.height, gridB, block,
+                            params.blur_sigma, params.blur_radius, gw);
+    CHECK_LAST_CUDA_ERROR_V1("gaussian_blur_B");
     timer.end(1);
     times.stage1_gray_blur_ms = timer.elapsed_ms(1);
 
@@ -155,8 +176,13 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
     const int desc_margin = std::max(1, params.patch_size / 2);
     const int margin = std::max(1 + nms_radius, desc_margin);
 
-    auto extract_keypoints = [&](uint8_t* d_blur, int w, int h, dim3 grid, std::vector<Keypoint>& out_kpts) {
+    auto extract_keypoints = [&](uint8_t* d_blur, int w, int h, dim3 grid, std::vector<Keypoint>& out_kpts) -> bool {
+        if (params.max_keypoints <= 0) {
+            out_kpts.clear();
+            return false;
+        }
         sobel_tensor_kernel<<<grid, block>>>(d_blur, d_sxx, d_syy, d_sxy, w, h);
+        CHECK_LAST_CUDA_ERROR_V1("sobel_tensor_kernel");
 
         smooth_tensor_horiz<<<grid, block>>>(d_sxx, d_temp_float, w, h);
         smooth_tensor_vert<<<grid, block>>>(d_temp_float, d_sxx, w, h);
@@ -164,16 +190,18 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
         smooth_tensor_vert<<<grid, block>>>(d_temp_float, d_syy, w, h);
         smooth_tensor_horiz<<<grid, block>>>(d_sxy, d_temp_float, w, h);
         smooth_tensor_vert<<<grid, block>>>(d_temp_float, d_sxy, w, h);
+        CHECK_LAST_CUDA_ERROR_V1("smooth_tensor");
 
         harris_response_kernel<<<grid, block>>>(d_sxx, d_syy, d_sxy, d_response, w, h, params.harris_k);
+        CHECK_LAST_CUDA_ERROR_V1("harris_response_kernel");
 
         // Tham khảo: Thrust Library (NVIDIA CUDA Toolkit) cho phép tìm cực đại và sắp xếp khóa 64-bit
         thrust::device_ptr<float> dev_resp(d_response);
-        float r_max = thrust::reduce(thrust::device, dev_resp, dev_resp + (w * h), 0.0f, thrust::maximum<float>());
+        float r_max = thrust::reduce(thrust::device, dev_resp, dev_resp + (static_cast<size_t>(w) * h), 0.0f, thrust::maximum<float>());
 
         if (r_max <= 0.0f) {
             out_kpts.clear();
-            return;
+            return false;
         }
 
         float thresh_frac = std::max(0.0f, params.corner_threshold);
@@ -183,6 +211,7 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
         nms_and_compact_kernel<<<grid, block>>>(
             d_response, d_keys, d_cands, d_cand_count,
             w, h, threshold, max_cands, nms_radius, margin);
+        CHECK_LAST_CUDA_ERROR_V1("nms_and_compact_kernel");
 
         int count = 0;
         CUDA_CHECK(cudaMemcpy(&count, d_cand_count, sizeof(int), cudaMemcpyDeviceToHost));
@@ -198,18 +227,22 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
             CUDA_CHECK(cudaMemcpy(out_kpts.data(), d_cands, keep * sizeof(Keypoint), cudaMemcpyDeviceToHost));
         } else {
             out_kpts.clear();
+            return false;
         }
+        return true;
     };
 
     std::vector<Keypoint> kptsA, kptsB;
-    extract_keypoints(d_blurA, A.width, A.height, gridA, kptsA);
-    extract_keypoints(d_blurB, B.width, B.height, gridB, kptsB);
+    if (!extract_keypoints(d_blurA, A.width, A.height, gridA, kptsA) ||
+        !extract_keypoints(d_blurB, B.width, B.height, gridB, kptsB)) {
+        std::cerr << "[Error] V1 Stage 2 failed to extract keypoints.\n";
+        return false;
+    }
     timer.end(2);
     times.stage2_keypoint_ms = timer.elapsed_ms(2);
 
     if (kptsA.empty() || kptsB.empty()) {
         std::cerr << "[Error] V1 Stage 2 failed to extract keypoints.\n";
-        cleanup_all();
         return false;
     }
 
@@ -229,12 +262,14 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
         int blk = 256;
         int grd = (static_cast<int>(kptsA.size()) + blk - 1) / blk;
         brief_descriptor_kernel<<<grd, blk>>>(d_blurA, d_kptsA, d_descA, static_cast<int>(kptsA.size()), A.width, A.height, d_pattern, bit_count);
+        CHECK_LAST_CUDA_ERROR_V1("brief_descriptor_A");
     }
     if (!kptsB.empty()) {
         CUDA_CHECK(cudaMemcpy(d_kptsB, kptsB.data(), kptsB.size() * sizeof(Keypoint), cudaMemcpyHostToDevice));
         int blk = 256;
         int grd = (static_cast<int>(kptsB.size()) + blk - 1) / blk;
         brief_descriptor_kernel<<<grd, blk>>>(d_blurB, d_kptsB, d_descB, static_cast<int>(kptsB.size()), B.width, B.height, d_pattern, bit_count);
+        CHECK_LAST_CUDA_ERROR_V1("brief_descriptor_B");
     }
     timer.end(3);
     times.stage3_descriptor_ms = timer.elapsed_ms(3);
@@ -248,9 +283,10 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
     // -------------------------------------------------------------------------
     timer.begin(4);
     std::vector<Match> matches;
-    if (kptsA.size() > 0 && kptsB.size() >= 2) {
-        int *d_best_idx = nullptr, *d_best_dist = nullptr;
-        int *d_rev_best = nullptr;
+    const bool ratio_valid = std::isfinite(params.match_ratio_threshold) &&
+                             params.match_ratio_threshold > 0.0f &&
+                             params.match_ratio_threshold <= 1.0f;
+    if (ratio_valid && kptsA.size() > 0 && kptsB.size() >= 2) {
         CUDA_CHECK(cudaMalloc(&d_best_idx, kptsA.size() * sizeof(int)));
         CUDA_CHECK(cudaMalloc(&d_best_dist, kptsA.size() * sizeof(int)));
         CUDA_CHECK(cudaMalloc(&d_rev_best, kptsB.size() * sizeof(int)));
@@ -260,12 +296,14 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
         match_hamming_kernel<<<grdA, blkA>>>(d_descA, static_cast<int>(kptsA.size()),
                                              d_descB, static_cast<int>(kptsB.size()),
                                              d_best_idx, d_best_dist, params.match_ratio_threshold);
+        CHECK_LAST_CUDA_ERROR_V1("match_hamming_kernel");
 
         int blkB = 256;
         int grdB = (static_cast<int>(kptsB.size()) + blkB - 1) / blkB;
         match_reverse_best_kernel<<<grdB, blkB>>>(d_descB, static_cast<int>(kptsB.size()),
                                                   d_descA, static_cast<int>(kptsA.size()),
                                                   d_rev_best);
+        CHECK_LAST_CUDA_ERROR_V1("match_reverse_best_kernel");
 
         std::vector<int> h_best_idx(kptsA.size()), h_best_dist(kptsA.size());
         std::vector<int> h_rev_best(kptsB.size());
@@ -281,12 +319,17 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
                 }
             }
         }
-        CUDA_CHECK(cudaFree(d_best_idx));
-        CUDA_CHECK(cudaFree(d_best_dist));
-        CUDA_CHECK(cudaFree(d_rev_best));
+        CUDA_CHECK(cudaFree(d_best_idx)); d_best_idx = nullptr;
+        CUDA_CHECK(cudaFree(d_best_dist)); d_best_dist = nullptr;
+        CUDA_CHECK(cudaFree(d_rev_best)); d_rev_best = nullptr;
     }
     timer.end(4);
     times.stage4_matching_ms = timer.elapsed_ms(4);
+
+    if (matches.size() < 4) {
+        std::cerr << "[Error] V1 Stage 4 insufficient matches: " << matches.size() << "\n";
+        return false;
+    }
 
     // -------------------------------------------------------------------------
     // GIAI ĐOẠN 5: Ước lượng Homography RANSAC trên GPU
@@ -301,7 +344,6 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
 
     if (!ransac_ok) {
         std::cerr << "[Error] V1 RANSAC failed; no panorama produced.\n";
-        cleanup_all();
         return false;
     }
 
@@ -316,7 +358,6 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
 
     if (!compute_canvas_geometry(A, B, H, params, H_inv, canvas_w, canvas_h,
                                  origin_x, origin_y, focal, cx, cy)) {
-        cleanup_all();
         return false;
     }
 
@@ -332,6 +373,7 @@ bool run_v1(const Image& A, const Image& B, Image& out, const Params& params, St
         d_canvas, canvas_w, canvas_h,
         origin_x, origin_y, d_H_inv, params.blend_mode,
         params.cylindrical, focal, cx, cy, A.channels, B.channels);
+    CHECK_LAST_CUDA_ERROR_V1("warp_and_blend_kernel");
     timer.end(6);
     times.stage6_warp_blend_ms = timer.elapsed_ms(6);
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # File: scripts/build.sh
-# Tác giả: Nhóm 17 TriCore (Cao Quốc Tuấn, Nguyễn Kim Quốc, Huỳnh Trọng Viên)
+# Tác giả: Nhóm 17 TriCore
 # Mục đích: Biên dịch mã nguồn thành file thực thi 'stitch'
 
 set -e
@@ -35,19 +35,25 @@ echo "[Build] Compiling C++ and CUDA sources..."
 SRCS=(
     "src/main.cu"
     "src/stb_impl.cpp"
+    "src/verify_dump.cpp"
     "src/v0_sequential.cpp"
     "src/v0_stage1_3.cpp"
     "src/v0_stage4_5.cpp"
     "src/v0_stage6.cpp"
     "src/eval_homography.cpp"
+    "src/v1_pipeline.cu"
+    "src/v2_pipeline.cu"
+    "src/v3_pipeline.cu"
 )
 
 NVCC_FLAGS=(
-    "-O2"
+    "-O3"
     "-std=c++17"
     "-Iinclude"
     "-Isrc"
+    "--fmad=false"
     "-Wno-deprecated-gpu-targets"
+    "-DTRICORE_CUDA_AVAILABLE=1"
 )
 
 nvcc "${NVCC_FLAGS[@]}" "${SRCS[@]}" -o stitch

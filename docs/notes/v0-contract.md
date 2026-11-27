@@ -1,4 +1,4 @@
-# HỢP ĐỒNG BẤT BIẾN V0 (V0 CONTRACT) — CSC14120 NHÓM 17
+# HỢP ĐỒNG BẤT BIẾN V0 (V0 CONTRACT) - CSC14120 NHÓM 17
 
 > **Tài liệu chuẩn mực kỹ thuật (Ground Truth)** dành cho quá trình triển khai các phiên bản tăng tốc GPU (V1, V2, V3).  
 > **Quy tắc bất biến:** Mọi kernel CUDA và cấu trúc dữ liệu trên GPU phải tuân thủ nghiêm ngặt các kiểu dữ liệu, công thức toán học, quy ước làm tròn và luật phá vỡ thế hòa (tie-break) được ghi nhận tại tài liệu này. Bất kỳ sự sai lệch nào cũng dẫn đến vi phạm Tier A/Tier B parity (FINAL_PROJECT_PLAN.md Mục 4).
@@ -34,7 +34,7 @@
 
 ## 2. CHI TIẾT TỪNG GIAI ĐOẠN (SPECIFICATION BY STAGE)
 
-### 2.1 Stage 1a — Chuyển mức xám (`to_gray`)
+### 2.1 Stage 1a - Chuyển mức xám (`to_gray`)
 - **Tập tin nguồn:** `src/v0_stage1_3.cpp` (`to_gray`)
 - **Công thức:** Chuẩn ITU-R BT.601
   $$\text{gray} = \text{clamp\_u8}(0.299 \cdot R + 0.587 \cdot G + 0.114 \cdot B)$$
@@ -47,7 +47,7 @@
 
 ---
 
-### 2.2 Stage 1b — Làm mờ Gauss khả tách (`gaussian_blur`)
+### 2.2 Stage 1b - Làm mờ Gauss khả tách (`gaussian_blur`)
 - **Tập tin nguồn:** `src/v0_stage1_3.cpp` (`gaussian_blur`)
 - **Tham số mặc định:** $\sigma = 1.0$, $\text{radius} = 2$ (kích thước lọc $2 \times \text{radius} + 1 = 5$).
 - **Trọng số Gauss 1D (tính trên CPU):**
@@ -65,7 +65,7 @@
 
 ---
 
-### 2.3 Stage 2 — Phát hiện điểm đặc trưng (`detect_keypoints`)
+### 2.3 Stage 2 - Phát hiện điểm đặc trưng (`detect_keypoints`)
 - **Tập tin nguồn:** `src/v0_stage1_3.cpp` (`detect_keypoints`)
 - **Tham số:** $K = 2000$, $\kappa = 0.04$, $\text{corner\_thresh} = 10^{-4}$, $\text{NMS window} = 5$ (radius = 2), $\text{patch\_size} = 31$.
 
@@ -109,7 +109,7 @@
 
 ---
 
-### 2.4 Stage 3 — Trích xuất vector mô tả BRIEF-256 (`compute_descriptors`)
+### 2.4 Stage 3 - Trích xuất vector mô tả BRIEF-256 (`compute_descriptors`)
 - **Tập tin nguồn:** `src/v0_stage1_3.cpp` (`compute_descriptors`, `make_brief_pattern`)
 - **Cấu trúc Descriptor:** 256 bit $= 32$ byte $= 4 \times \text{uint64}$.
 - **Bộ sinh mẫu ngẫu nhiên (LCG cố định):**
@@ -130,7 +130,7 @@
 
 ---
 
-### 2.5 Stage 4 — So khớp đặc trưng (`match_descriptors`)
+### 2.5 Stage 4 - So khớp đặc trưng (`match_descriptors`)
 - **Tập tin nguồn:** `src/v0_stage4_5.cpp` (`match_descriptors`)
 - **Khoảng cách:** Hamming distance trên 4 từ `uint64_t` (`__builtin_popcountll(wA ^ wB)` hoặc `__popcll` trên CUDA).
 - **Tìm Top-1 và Top-2:**
@@ -148,7 +148,7 @@
 
 ---
 
-### 2.6 Stage 5 — Ước lượng Homography RANSAC (`estimate_homography_ransac`)
+### 2.6 Stage 5 - Ước lượng Homography RANSAC (`estimate_homography_ransac`)
 - **Tập tin nguồn:** `src/v0_stage4_5.cpp`
 - **Tham số:** $N_{\max} = 2000$, $\text{threshold} = 3.0$ px, $\text{confidence} = 0.99$.
 - **RNG Seed:** Khởi tạo cố định `std::mt19937 rng(0x54524943u)`.
@@ -177,7 +177,7 @@
 
 ---
 
-### 2.7 Stage 6 — Biến đổi ngược & Hòa trộn Feathering (`warp_and_blend`)
+### 2.7 Stage 6 - Biến đổi ngược & Hòa trộn Feathering (`warp_and_blend`)
 - **Tập tin nguồn:** `src/v0_stage6.cpp`
 - **Mô hình chiếu:** Mặc định Planar (`params.cylindrical == false`).
 - **Chuẩn hóa ma trận:** Chuẩn hóa $H$ sao cho $H[8] = 1.0$ (nếu khả dĩ).

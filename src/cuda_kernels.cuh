@@ -94,6 +94,66 @@ static __global__ void gaussian_blur_vert_kernel(const float* __restrict__ src, 
     dst[y * width + x] = clamp_u8_dev(sum);
 }
 
+static constexpr int kMaxGpuBlurRadius = 32;
+
+struct GaussWeightsVar {
+    int radius = 0;
+    float w[2 * kMaxGpuBlurRadius + 1]{};
+};
+
+inline GaussWeightsVar compute_gauss_weights_var(float blur_sigma, int blur_radius) {
+    GaussWeightsVar gw{};
+    int r = std::max(1, std::min(blur_radius, kMaxGpuBlurRadius));
+    gw.radius = r;
+    float sum = 0.0f;
+    float inv_two_sigma2 = 1.0f / (2.0f * blur_sigma * blur_sigma);
+    for (int i = -r; i <= r; ++i) {
+        float weight = std::exp(-static_cast<float>(i * i) * inv_two_sigma2);
+        gw.w[i + r] = weight;
+        sum += weight;
+    }
+    for (int i = 0; i <= 2 * r; ++i) {
+        gw.w[i] /= sum;
+    }
+    return gw;
+}
+
+static __global__ void gaussian_blur_var_horiz_kernel(const uint8_t* __restrict__ src, float* __restrict__ dst,
+                                                      int width, int height, GaussWeightsVar gw) {
+    int x = blockIdx.x * blockDim.x + threadIdx.x;
+    int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x >= width || y >= height) return;
+
+    float sum = 0.0f;
+    int r = gw.radius;
+    for (int k = -r; k <= r; ++k) {
+        int sx = max(0, min(x + k, width - 1));
+        sum += gw.w[k + r] * static_cast<float>(src[static_cast<size_t>(y) * width + sx]);
+    }
+    dst[static_cast<size_t>(y) * width + x] = sum;
+}
+
+static __global__ void gaussian_blur_var_vert_kernel(const float* __restrict__ src, uint8_t* __restrict__ dst,
+                                                     int width, int height, GaussWeightsVar gw) {
+    int x = blockIdx.x * blockDim.x + threadIdx.x;
+    int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x >= width || y >= height) return;
+
+    float sum = 0.0f;
+    int r = gw.radius;
+    for (int k = -r; k <= r; ++k) {
+        int sy = max(0, min(y + k, height - 1));
+        sum += gw.w[k + r] * src[static_cast<size_t>(sy) * width + x];
+    }
+    dst[static_cast<size_t>(y) * width + x] = clamp_u8_dev(sum);
+}
+
+inline int compute_max_nms_candidates(size_t num_pixels) {
+    size_t scaled = std::max<size_t>(65536, num_pixels / 4);
+    scaled = std::min<size_t>(scaled, 4000000);
+    return static_cast<int>(scaled);
+}
+
 // -----------------------------------------------------------------------------
 // GIAI ĐOẠN 2: Sobel + Tensor + Harris + NMS (Global Memory - V1)
 // -----------------------------------------------------------------------------
@@ -642,6 +702,17 @@ inline bool estimate_homography_ransac_gpu(
     double* d_errors = nullptr;
     double* d_H_all = nullptr;
 
+    struct RansacDeviceCleanup {
+        Match*& m; int4*& s; int*& inl; double*& err; double*& h;
+        ~RansacDeviceCleanup() {
+            if (m) cudaFree(m);
+            if (s) cudaFree(s);
+            if (inl) cudaFree(inl);
+            if (err) cudaFree(err);
+            if (h) cudaFree(h);
+        }
+    } ransac_cleanup{d_matches, d_samples, d_inliers, d_errors, d_H_all};
+
     CUDA_CHECK(cudaMalloc(&d_matches, num_matches * sizeof(Match)));
     CUDA_CHECK(cudaMalloc(&d_samples, num_iters * sizeof(int4)));
     CUDA_CHECK(cudaMalloc(&d_inliers, num_iters * sizeof(int)));
@@ -657,6 +728,11 @@ inline bool estimate_homography_ransac_gpu(
         d_kptsA, d_kptsB, d_matches, num_matches,
         d_samples, num_iters, params.ransac_inlier_thresh,
         d_inliers, d_errors, d_H_all);
+    cudaError_t launch_err = cudaGetLastError();
+    if (launch_err != cudaSuccess) {
+        std::fprintf(stderr, "[CUDA KERNEL ERROR] ransac_hypotheses_kernel: %s\n", cudaGetErrorString(launch_err));
+        return false;
+    }
 
     std::vector<int> h_inliers(num_iters, 0);
     std::vector<double> h_errors(num_iters, 1e30);
@@ -667,11 +743,11 @@ inline bool estimate_homography_ransac_gpu(
     CUDA_CHECK(cudaMemcpyAsync(h_H_all.data(), d_H_all, num_iters * 9 * sizeof(double), cudaMemcpyDeviceToHost, stream));
     CUDA_CHECK(cudaStreamSynchronize(stream));
 
-    CUDA_CHECK(cudaFree(d_matches));
-    CUDA_CHECK(cudaFree(d_samples));
-    CUDA_CHECK(cudaFree(d_inliers));
-    CUDA_CHECK(cudaFree(d_errors));
-    CUDA_CHECK(cudaFree(d_H_all));
+    CUDA_CHECK(cudaFree(d_matches)); d_matches = nullptr;
+    CUDA_CHECK(cudaFree(d_samples)); d_samples = nullptr;
+    CUDA_CHECK(cudaFree(d_inliers)); d_inliers = nullptr;
+    CUDA_CHECK(cudaFree(d_errors)); d_errors = nullptr;
+    CUDA_CHECK(cudaFree(d_H_all)); d_H_all = nullptr;
 
     // Phát lại vòng lặp dừng sớm của V0 trên kết quả GPU
     int limit = num_iters;
@@ -1269,6 +1345,44 @@ static __global__ void smooth_tensor_tiled_vert(const float* __restrict__ src,
     if (gx < width && gy < height) {
         dst[static_cast<size_t>(gy) * width + gx] =
             tw[0] * s_data[ty][tx] + tw[1] * s_data[ty + 1][tx] + tw[2] * s_data[ty + 2][tx];
+    }
+}
+
+inline void launch_gaussian_blur_v1(const uint8_t* d_gray, float* d_temp, uint8_t* d_blur,
+                                    int width, int height, dim3 grid, dim3 block,
+                                    float blur_sigma, int blur_radius, GaussWeights5 gw,
+                                    cudaStream_t stream = 0) {
+    if (!std::isfinite(blur_sigma) || blur_sigma <= 0.0f || blur_radius <= 0) {
+        CUDA_CHECK(cudaMemcpyAsync(d_blur, d_gray, static_cast<size_t>(width) * height,
+                                   cudaMemcpyDeviceToDevice, stream));
+        return;
+    }
+    if (blur_radius == 2) {
+        gaussian_blur_horiz_kernel<<<grid, block, 0, stream>>>(d_gray, d_temp, width, height, gw);
+        gaussian_blur_vert_kernel<<<grid, block, 0, stream>>>(d_temp, d_blur, width, height, gw);
+    } else {
+        GaussWeightsVar gw_var = compute_gauss_weights_var(blur_sigma, blur_radius);
+        gaussian_blur_var_horiz_kernel<<<grid, block, 0, stream>>>(d_gray, d_temp, width, height, gw_var);
+        gaussian_blur_var_vert_kernel<<<grid, block, 0, stream>>>(d_temp, d_blur, width, height, gw_var);
+    }
+}
+
+inline void launch_gaussian_blur_tiled(const uint8_t* d_gray, float* d_temp, uint8_t* d_blur,
+                                       int width, int height, dim3 grid, dim3 block,
+                                       float blur_sigma, int blur_radius, GaussWeights5 gw,
+                                       cudaStream_t stream = 0) {
+    if (!std::isfinite(blur_sigma) || blur_sigma <= 0.0f || blur_radius <= 0) {
+        CUDA_CHECK(cudaMemcpyAsync(d_blur, d_gray, static_cast<size_t>(width) * height,
+                                   cudaMemcpyDeviceToDevice, stream));
+        return;
+    }
+    if (blur_radius == 2) {
+        gaussian_blur_tiled_horiz_kernel<<<grid, block, 0, stream>>>(d_gray, d_temp, width, height, gw);
+        gaussian_blur_tiled_vert_kernel<<<grid, block, 0, stream>>>(d_temp, d_blur, width, height, gw);
+    } else {
+        GaussWeightsVar gw_var = compute_gauss_weights_var(blur_sigma, blur_radius);
+        gaussian_blur_var_horiz_kernel<<<grid, block, 0, stream>>>(d_gray, d_temp, width, height, gw_var);
+        gaussian_blur_var_vert_kernel<<<grid, block, 0, stream>>>(d_temp, d_blur, width, height, gw_var);
     }
 }
 

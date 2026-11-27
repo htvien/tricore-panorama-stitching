@@ -1,5 +1,5 @@
 // File: common.h
-// Tác giả: Nhóm 17 - TriCore (Huỳnh Trọng Viên, Cao Quốc Tuấn, Nguyễn Kim Quốc)
+// Tác giả: Nhóm 17 - TriCore
 // Tham khảo bên ngoài: Không (Cấu trúc dữ liệu tự định nghĩa theo đặc tả môn học)
 // Mục đích: Cấu trúc dữ liệu lõi, tham số đường ống xử lý và số đo thời gian thực thi
 
@@ -291,7 +291,15 @@ struct GaussWeights5 {
 };
 
 inline GaussWeights5 compute_gauss_weights(float blur_sigma) {
-    GaussWeights5 gw;
+    GaussWeights5 gw{};
+    if (!std::isfinite(blur_sigma) || blur_sigma <= 0.0f) {
+        gw.w[0] = 0.0f;
+        gw.w[1] = 0.0f;
+        gw.w[2] = 1.0f;
+        gw.w[3] = 0.0f;
+        gw.w[4] = 0.0f;
+        return gw;
+    }
     float sum = 0.0f;
     for (int i = -2; i <= 2; ++i) {
         float weight = std::exp(-(static_cast<float>(i * i)) / (2.0f * blur_sigma * blur_sigma));

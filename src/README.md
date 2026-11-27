@@ -1,4 +1,4 @@
-# src/ — Thư viện mã nguồn C++/CUDA và Kịch bản kiểm định
+# src/ - Thư viện mã nguồn C++/CUDA và Kịch bản kiểm định
 
 Thư mục này chứa toàn bộ mã nguồn tính toán cốt lõi của dự án **TriCore Panorama Stitching** (Nhóm 17 - CSC14120), bao gồm 4 phiên bản kiến trúc từ CPU Baseline (V0) đến các cấp độ tối ưu hóa GPU với CUDA (V1, V2, V3).
 

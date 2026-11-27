@@ -1,7 +1,7 @@
 # Planar và cylindrical trong V0
 
 Mặc định planar giữ nguyên pipeline cũ. Tùy chọn `--projection cylindrical` chỉ đổi
-bề mặt nhận tia ở Stage 6; Stage 1–5, RANSAC seed, matches, inliers và H B → A
+bề mặt nhận tia ở Stage 6; Stage 1-5, RANSAC seed, matches, inliers và H B → A
 giữ nguyên. Đây là phép so sánh ảnh hưởng của mặt dựng panorama với cùng hình học.
 Tên V1/V2/V3 vẫn dành cho CUDA.
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-verify_versions.py — Công cụ kiểm định tính nhất quán giữa các phiên bản (V0 vs Vn)
-Tác giả: Nhóm 17 - TriCore (CSC14120)
-Tuân thủ tiêu chuẩn chất lượng: FINAL_PROJECT_PLAN.md Mục 4 (Tier A & Tier B)
+verify_versions.py - Công cụ kiểm định tính nhất quán giữa các phiên bản (V0 vs Vn)
+Tác giả: Nhóm 17 - TriCore
 """
 
 import argparse
+from collections import Counter
 import csv
 import json
 import math
@@ -54,7 +54,13 @@ def load_h_txt(path):
         tokens = f.read().strip().split()
         if len(tokens) != 9:
             return None
-        return [float(x) for x in tokens]
+        try:
+            vals = [float(x) for x in tokens]
+        except ValueError:
+            return None
+        if any(not math.isfinite(v) for v in vals) or all(v == 0.0 for v in vals):
+            return None
+        return vals
 
 
 def load_inliers_csv(path):
@@ -68,13 +74,45 @@ def load_inliers_csv(path):
     return inliers
 
 
+def infer_dims_from_gray_bin(path, default_w=1920, default_h=1080):
+    if not os.path.exists(path):
+        return default_w, default_h
+    n = os.path.getsize(path)
+    known = {
+        1280 * 720: (1280, 720),
+        1920 * 1080: (1920, 1080),
+        3840 * 2160: (3840, 2160),
+    }
+    if n in known:
+        return known[n]
+    if n > 0:
+        w = round(math.sqrt(n * 16.0 / 9.0))
+        h = round(w * 9.0 / 16.0)
+        if w > 0 and h > 0 and w * h == n:
+            return w, h
+    return default_w, default_h
+
+
 def project_point(H, x, y):
-    z = H[6] * x + H[7] * y + H[8]
-    if abs(z) < 1e-12:
-        return float("inf"), float("inf")
-    px = (H[0] * x + H[1] * y + H[2]) / z
-    py = (H[3] * x + H[4] * y + H[5]) / z
-    return px, py
+    if H is None or len(H) != 9 or not (math.isfinite(x) and math.isfinite(y)):
+        return None
+    if any(not math.isfinite(v) for v in H):
+        return None
+    scale = max(abs(v) for v in H)
+    if scale == 0.0:
+        return None
+    a = (H[6] / scale) * x
+    b = (H[7] / scale) * y
+    c = H[8] / scale
+    z = a + b + c
+    bound = abs(a) + abs(b) + abs(c)
+    if not math.isfinite(z) or bound == 0.0 or abs(z) <= 1e-12 * bound:
+        return None
+    px = ((H[0] / scale) * x + (H[1] / scale) * y + (H[2] / scale)) / z
+    py = ((H[3] / scale) * x + (H[4] / scale) * y + (H[5] / scale)) / z
+    if not (math.isfinite(px) and math.isfinite(py)):
+        return None
+    return px, py, z
 
 
 def compare_images_bin(data_ref, data_test):
@@ -101,17 +139,23 @@ def compare_keypoints(kpts_ref, kpts_test, tol=0.01):
     if not kpts_ref or not kpts_test:
         return 0.0, f"Count mismatch ({len(kpts_ref)} vs {len(kpts_test)})"
 
+    test_counts = Counter()
+    for p in kpts_test:
+        if math.isfinite(p["x"]) and math.isfinite(p["y"]):
+            key = (round(p["x"] / tol), round(p["y"] / tol))
+            test_counts[key] += 1
+
     matched = 0
-    test_set = [(round(p["x"] / tol) * tol, round(p["y"] / tol) * tol) for p in kpts_test]
-    test_set_lookup = set(test_set)
-
     for p in kpts_ref:
-        key = (round(p["x"] / tol) * tol, round(p["y"] / tol) * tol)
-        if key in test_set_lookup:
-            matched += 1
+        if math.isfinite(p["x"]) and math.isfinite(p["y"]):
+            key = (round(p["x"] / tol), round(p["y"] / tol))
+            if test_counts.get(key, 0) > 0:
+                test_counts[key] -= 1
+                matched += 1
 
-    overlap_pct = (matched / max(len(kpts_ref), len(kpts_test))) * 100.0
-    return overlap_pct, f"{matched}/{len(kpts_ref)} matched ({overlap_pct:.2f}%)"
+    denom = max(len(kpts_ref), len(kpts_test))
+    overlap_pct = (matched / denom) * 100.0
+    return overlap_pct, f"{matched}/{denom} matched ({overlap_pct:.2f}%)"
 
 
 def compare_descriptors(desc_ref, desc_test):
@@ -140,16 +184,32 @@ def compare_matches(m_ref, m_test):
 
 def compare_homography(h_ref, h_test, width=1920, height=1080):
     if h_ref is None or h_test is None:
-        return float("inf"), "File missing"
+        return float("inf"), "File missing or malformed"
+    if width <= 0 or height <= 0:
+        return float("inf"), "Invalid image dimensions"
     corners = [(0.0, 0.0), (width - 1.0, 0.0), (width - 1.0, height - 1.0), (0.0, height - 1.0)]
     max_err = 0.0
+    ref_sign = None
+    test_sign = None
     for x, y in corners:
-        rx, ry = project_point(h_ref, x, y)
-        tx, ty = project_point(h_test, x, y)
+        proj_ref = project_point(h_ref, x, y)
+        proj_test = project_point(h_test, x, y)
+        if proj_ref is None or proj_test is None:
+            return float("inf"), "Singular or non-finite projection"
+        rx, ry, rz = proj_ref
+        tx, ty, tz = proj_test
+        r_neg = math.copysign(1.0, rz) < 0.0
+        t_neg = math.copysign(1.0, tz) < 0.0
+        if (ref_sign is not None and r_neg != ref_sign) or (test_sign is not None and t_neg != test_sign):
+            return float("inf"), "Horizon crosses image domain"
+        ref_sign = r_neg
+        test_sign = t_neg
         err = math.hypot(rx - tx, ry - ty)
+        if not math.isfinite(err):
+            return float("inf"), "Non-finite corner error"
         if err > max_err:
             max_err = err
-    return max_err, f"Max corner error: {max_err:.6f} px"
+    return max_err, f"Max corner error: {max_err:.6f} px ({width}x{height})"
 
 
 def compare_inliers(in_ref, in_test):
@@ -220,11 +280,14 @@ def verify(ref_dir, test_dir, ref_name="V0", test_name="V1"):
     results.append(("Stage 4 (Hamming Match)", "pair overlap >= 98%", detail, tier))
 
     # 6. Homography
+    img_w, img_h = infer_dims_from_gray_bin(ref_p / "gray_B.bin")
     h_err, detail = compare_homography(
         load_h_txt(ref_p / "H.txt"),
-        load_h_txt(test_p / "H.txt")
+        load_h_txt(test_p / "H.txt"),
+        width=img_w,
+        height=img_h
     )
-    tier = "Tier A" if h_err <= 0.01 else ("Tier B" if h_err <= 1.0 else "FAIL")
+    tier = "Tier A" if (math.isfinite(h_err) and h_err <= 0.01) else ("Tier B" if (math.isfinite(h_err) and h_err <= 1.0) else "FAIL")
     results.append(("Stage 5 (Homography H)", "corner error <= 0.01 px", detail, tier))
 
     # 7. Inliers

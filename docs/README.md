@@ -8,7 +8,7 @@ Thư mục chứa các tài liệu kỹ thuật chi tiết hướng dẫn chuẩ
 docs/
 ├── guides/
 │   ├── prepare_data.md           # Hướng dẫn chụp ảnh, xoay camera, crop 16:9 và resize
-│   ├── testing-stage45.md        # Hướng dẫn chi tiết kiểm thử Stage 4–5
+│   ├── testing-stage45.md        # Hướng dẫn chi tiết kiểm thử Stage 4-5
 │   └── projections.md            # Thiết kế và phân tích chế độ chiếu Planar vs Cylindrical
 └── README.md                     # Tài liệu tổng quan (file này)
 ```

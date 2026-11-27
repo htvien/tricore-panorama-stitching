@@ -206,6 +206,21 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
     auto total_start = std::chrono::high_resolution_clock::now();
 
     HostPinGuard pinA, pinB, pinOut;
+    bool cleaned_up = false;
+    auto cleanup_all = [&]() {
+        if (!cleaned_up) {
+            cudaDeviceSynchronize();
+            pinOut.unpin();
+            pinB.unpin();
+            pinA.unpin();
+            cleaned_up = true;
+        }
+    };
+    struct CleanupGuard {
+        decltype(cleanup_all)& fn;
+        ~CleanupGuard() { fn(); }
+    } guard{cleanup_all};
+
     pinA.pin(A.data.data(), sizeA * A.channels);
     if (B.data.data() != A.data.data()) {
         pinB.pin(B.data.data(), sizeB * B.channels);
@@ -217,7 +232,8 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
     StageTimer timer;
 
     GaussWeights5 gw = compute_gauss_weights(params.blur_sigma);
-    int max_cands = 50000;
+    int max_candsA = compute_max_nms_candidates(sizeA);
+    int max_candsB = compute_max_nms_candidates(sizeB);
 
     pool.ensure_buf(pool.d_imgA, pool.cap_imgA, sizeA * A.channels);
     pool.ensure_buf(pool.d_imgB, pool.cap_imgB, sizeB * B.channels);
@@ -235,10 +251,10 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
     pool.ensure_buf(pool.d_sxyB, pool.cap_sxyB, sizeB * sizeof(float));
     pool.ensure_buf(pool.d_respA, pool.cap_respA, sizeA * sizeof(float));
     pool.ensure_buf(pool.d_respB, pool.cap_respB, sizeB * sizeof(float));
-    pool.ensure_buf(pool.d_keysA, pool.cap_keysA, max_cands * sizeof(uint64_t));
-    pool.ensure_buf(pool.d_keysB, pool.cap_keysB, max_cands * sizeof(uint64_t));
-    pool.ensure_buf(pool.d_candsA, pool.cap_candsA, max_cands * sizeof(Keypoint));
-    pool.ensure_buf(pool.d_candsB, pool.cap_candsB, max_cands * sizeof(Keypoint));
+    pool.ensure_buf(pool.d_keysA, pool.cap_keysA, max_candsA * sizeof(uint64_t));
+    pool.ensure_buf(pool.d_keysB, pool.cap_keysB, max_candsB * sizeof(uint64_t));
+    pool.ensure_buf(pool.d_candsA, pool.cap_candsA, max_candsA * sizeof(Keypoint));
+    pool.ensure_buf(pool.d_candsB, pool.cap_candsB, max_candsB * sizeof(Keypoint));
 
     int2* d_pattern = pool.d_pattern;
     uint8_t *d_imgA = pool.d_imgA, *d_imgB = pool.d_imgB;
@@ -252,47 +268,44 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
     Keypoint *d_candsA = pool.d_candsA, *d_candsB = pool.d_candsB;
     int *d_countA = pool.d_countA, *d_countB = pool.d_countB;
 
-    auto cleanup_all = [&]() {
-        cudaDeviceSynchronize();
-        pinA.unpin();
-        pinB.unpin();
-        pinOut.unpin();
-    };
-
     pool.ensure_pattern(params.patch_size);
 
     // -------------------------------------------------------------------------
     // H2D Asynchronous Streams: Chạy độc lập trên 2 streams không chặn nhau
     // -------------------------------------------------------------------------
-    timer.begin(0, streamA);
+    timer.begin_dual(0, streamA, streamB);
     CUDA_CHECK(cudaMemcpyAsync(d_imgA, A.data.data(), sizeA * A.channels, cudaMemcpyHostToDevice, streamA));
     CUDA_CHECK(cudaMemcpyAsync(d_imgB, B.data.data(), sizeB * B.channels, cudaMemcpyHostToDevice, streamB));
-    timer.end(0, streamA);
+    timer.end_dual(0, streamA, streamB);
 
     // -------------------------------------------------------------------------
     // Giai đoạn 1: Grayscale + Tiled Gauss Blur chạy độc lập trên 2 streams
     // -------------------------------------------------------------------------
-    timer.begin(1, streamA);
+    timer.begin_dual(1, streamA, streamB);
     dim3 block(16, 16);
     dim3 gridA((A.width + 15) / 16, (A.height + 15) / 16);
     dim3 gridB((B.width + 15) / 16, (B.height + 15) / 16);
 
     // Stream A: Grayscale + Gauss
     to_gray_kernel<<<gridA, block, 0, streamA>>>(d_imgA, d_grayA, A.width, A.height, A.channels);
-    gaussian_blur_tiled_horiz_kernel<<<gridA, block, 0, streamA>>>(d_grayA, d_tempA, A.width, A.height, gw);
-    gaussian_blur_tiled_vert_kernel<<<gridA, block, 0, streamA>>>(d_tempA, d_blurA, A.width, A.height, gw);
+    launch_gaussian_blur_tiled(d_grayA, d_tempA, d_blurA, A.width, A.height, gridA, block,
+                               params.blur_sigma, params.blur_radius, gw, streamA);
 
     // Stream B: Grayscale + Gauss song song
     to_gray_kernel<<<gridB, block, 0, streamB>>>(d_imgB, d_grayB, B.width, B.height, B.channels);
-    gaussian_blur_tiled_horiz_kernel<<<gridB, block, 0, streamB>>>(d_grayB, d_tempB, B.width, B.height, gw);
-    gaussian_blur_tiled_vert_kernel<<<gridB, block, 0, streamB>>>(d_tempB, d_blurB, B.width, B.height, gw);
+    launch_gaussian_blur_tiled(d_grayB, d_tempB, d_blurB, B.width, B.height, gridB, block,
+                               params.blur_sigma, params.blur_radius, gw, streamB);
     CHECK_LAST_CUDA_ERROR("v3_stage1_kernels");
-    timer.end(1, streamA);
+    timer.end_dual(1, streamA, streamB);
 
     // -------------------------------------------------------------------------
     // Giai đoạn 2: Trích xuất đặc trưng Harris Top-K song song trên 2 streams
     // -------------------------------------------------------------------------
-    timer.begin(2, streamA);
+    if (params.max_keypoints <= 0) {
+        std::fprintf(stderr, "[Error V3 Stage 2] max_keypoints must be positive.\n");
+        return false;
+    }
+    timer.begin_dual(2, streamA, streamB);
     const int nms_window = std::max(1, params.nms_window_size | 1);
     const int nms_radius = nms_window / 2;
     const int desc_margin = std::max(1, params.patch_size / 2);
@@ -338,7 +351,8 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
         CUDA_CHECK(cudaMemsetAsync(d_countA, 0, sizeof(int), streamA));
         nms_and_compact_kernel<<<gridA, block, 0, streamA>>>(
             d_respA, d_keysA, d_candsA, d_countA,
-            A.width, A.height, threshA, max_cands, nms_radius, margin);
+            A.width, A.height, threshA, max_candsA, nms_radius, margin);
+        CHECK_LAST_CUDA_ERROR("v3_nms_A");
         CUDA_CHECK(cudaMemcpyAsync(&countA, d_countA, sizeof(int), cudaMemcpyDeviceToHost, streamA));
     }
     if (r_maxB > 0.0f) {
@@ -346,14 +360,15 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
         CUDA_CHECK(cudaMemsetAsync(d_countB, 0, sizeof(int), streamB));
         nms_and_compact_kernel<<<gridB, block, 0, streamB>>>(
             d_respB, d_keysB, d_candsB, d_countB,
-            B.width, B.height, threshB, max_cands, nms_radius, margin);
+            B.width, B.height, threshB, max_candsB, nms_radius, margin);
+        CHECK_LAST_CUDA_ERROR("v3_nms_B");
         CUDA_CHECK(cudaMemcpyAsync(&countB, d_countB, sizeof(int), cudaMemcpyDeviceToHost, streamB));
     }
 
     CUDA_CHECK(cudaStreamSynchronize(streamA));
     CUDA_CHECK(cudaStreamSynchronize(streamB));
 
-    countA = std::min(countA, max_cands);
+    countA = std::min(countA, max_candsA);
     if (countA > 0) {
         thrust::device_ptr<uint64_t> dev_keys(d_keysA);
         thrust::device_ptr<Keypoint> dev_cands(d_candsA);
@@ -362,7 +377,7 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
         kptsA.resize(keep);
         CUDA_CHECK(cudaMemcpyAsync(kptsA.data(), d_candsA, keep * sizeof(Keypoint), cudaMemcpyDeviceToHost, streamA));
     }
-    countB = std::min(countB, max_cands);
+    countB = std::min(countB, max_candsB);
     if (countB > 0) {
         thrust::device_ptr<uint64_t> dev_keys(d_keysB);
         thrust::device_ptr<Keypoint> dev_cands(d_candsB);
@@ -372,7 +387,7 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
         CUDA_CHECK(cudaMemcpyAsync(kptsB.data(), d_candsB, keep * sizeof(Keypoint), cudaMemcpyDeviceToHost, streamB));
     }
 
-    timer.end(2, streamA);
+    timer.end_dual(2, streamA, streamB);
 
     CUDA_CHECK(cudaStreamSynchronize(streamA));
     CUDA_CHECK(cudaStreamSynchronize(streamB));
@@ -383,14 +398,13 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
     if (kptsA.empty() || kptsB.empty()) {
         std::fprintf(stderr, "[Error V3 Stage 2] Keypoints missing: kptsA=%zu, kptsB=%zu\n",
                      kptsA.size(), kptsB.size());
-        cleanup_all();
         return false;
     }
 
     // -------------------------------------------------------------------------
     // Giai đoạn 3: BRIEF Descriptors trên 2 streams song song
     // -------------------------------------------------------------------------
-    timer.begin(3, streamA);
+    timer.begin_dual(3, streamA, streamB);
     pool.ensure_buf(pool.d_kptsA, pool.cap_kptsA, std::max<size_t>(1, kptsA.size()) * sizeof(Keypoint));
     pool.ensure_buf(pool.d_kptsB, pool.cap_kptsB, std::max<size_t>(1, kptsB.size()) * sizeof(Keypoint));
     pool.ensure_buf(pool.d_descA, pool.cap_descA, std::max<size_t>(1, kptsA.size()) * sizeof(Descriptor));
@@ -417,7 +431,7 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
 
     CUDA_CHECK(cudaEventRecord(pool.ev_s3_B_done, streamB));
     CUDA_CHECK(cudaStreamWaitEvent(streamA, pool.ev_s3_B_done, 0));
-    timer.end(3, streamA);
+    timer.end_dual(3, streamA, streamB);
     times.stage3_descriptor_ms = timer.elapsed_ms(3);
 
     // -------------------------------------------------------------------------
@@ -425,7 +439,10 @@ bool run_v3(const Image& A, const Image& B, Image& out, const Params& params, St
     // -------------------------------------------------------------------------
     timer.begin(4, streamA);
     std::vector<Match> matches;
-    if (kptsA.size() > 0 && kptsB.size() >= 2) {
+    const bool ratio_valid = std::isfinite(params.match_ratio_threshold) &&
+                             params.match_ratio_threshold > 0.0f &&
+                             params.match_ratio_threshold <= 1.0f;
+    if (ratio_valid && kptsA.size() > 0 && kptsB.size() >= 2) {
         pool.ensure_buf(pool.d_best_idx, pool.cap_best_idx, kptsA.size() * sizeof(int));
         pool.ensure_buf(pool.d_best_dist, pool.cap_best_dist, kptsA.size() * sizeof(int));
         pool.ensure_buf(pool.d_rev_best, pool.cap_rev_best, kptsB.size() * sizeof(int));
