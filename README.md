@@ -1,5 +1,5 @@
 # TriCore Panorama Stitching
-**Môn học:** Lập trình song song (CSC14120)  
+**Môn học:** Lập trình song song
 **Đồ án cuối kỳ - Nhóm 17 (TriCore)**
 
 ---
@@ -210,7 +210,7 @@ Thực hiện trên 4 bộ ảnh tự chụp ở các bối cảnh khác nhau:
 1. **`bedroom`:** Cảnh phòng ngủ trong nhà, nhiều góc cạnh và vật thể có kết cấu rõ.
 2. **`classroom`:** Phòng học E305, nhiều dãy bàn ghế có họa tiết lặp lại.
 3. **`sky`:** Cảnh đô thị nhìn từ tầng 11 KTX Khu B, phần bầu trời rộng, chi tiết tập trung ở dãy nhà phía dưới.
-4. **`challenge`:** Cảnh sân vườn có tán cây tiền cảnh lay động do gió kết hợp dãy nhà hậu cảnh, tạo ra hiện tượng thị sai (motion parallax) để phân tích trường hợp thất bại.
+4. **`challenge`:** Cảnh sân vườn có tán cây tiền cảnh lay động do gió kết hợp dãy nhà hậu cảnh, tạo ra hiện tượng thị sai để phân tích trường hợp thất bại.
 
 Mỗi cặp ảnh được crop 16:9 và resize về đủ 3 cỡ: **1280x720**, **1920x1080** và **3840x2160**.
 
@@ -316,4 +316,4 @@ Trong quá trình thực hiện đồ án, nhóm có sử dụng các công cụ
 - Tra cứu kỹ thuật giữ tương đồng số học giữa CPU và GPU (`--fmad=false`, khóa sắp xếp 64-bit Top-$K$ bảo toàn thứ tự phá hòa).
 - Gỡ lỗi vùng biên halo trong Shared Memory, đồng bộ hóa CUDA Streams (`cudaHostRegister`, `cudaEventRecord`) và viết các script kiểm thử, đóng gói tự động (`verify_versions.py`, `final_workflow.py`).
 - Trình bày tài liệu, bảng Markdown và biểu đồ trong notebook.
-- **Cam kết:** Toàn bộ mã nguồn C++/CUDA, dữ liệu ảnh tự chụp và số liệu thực nghiệm trên Google Colab Tesla T4 đều do các thành viên Nhóm 17 trực tiếp kiểm chứng, nắm rõ và chịu trách nhiệm giải trình khi bảo vệ đồ án.
+- **Cam kết:** Toàn bộ mã nguồn C++/CUDA, dữ liệu ảnh tự chụp và số liệu thực nghiệm trên Google Colab Tesla T4 đều do các thành viên Nhóm 17 trực tiếp kiểm chứng, nắm rõ và chịu trách nhiệm giải trình khi vấn đáp đồ án.
