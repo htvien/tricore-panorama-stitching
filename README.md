@@ -57,8 +57,9 @@ tricore-panorama-stitching/
 │   └── tests/                            # Kiểm thử đơn vị C++ và kiểm thử hồi quy CLI
 ├── include/                              # Thư viện header-only (stb_image.h, stb_image_write.h)
 ├── notebook/
-│   ├── Group17_FinalTerm.ipynb           # Báo cáo cuối kỳ chính thức (25 cells đầy đủ output trên Colab Tesla T4)
-│   └── Group17_Midterm.ipynb             # Báo cáo giữa kỳ (lưu trữ tham khảo)
+│   └── Group17_FinalTerm.ipynb           # Báo cáo cuối kỳ chính thức (25 cells đầy đủ output trên Colab Tesla T4)
+├── Group17_FinalTerm.pdf                 # Bản xuất PDF lưu trữ của báo cáo Notebook
+├── Group17_FinalTerm_Slides.pdf          # Slide thuyết trình đồ án cuối kỳ
 ├── scripts/                              # Script Python điều phối tự động
 │   ├── final_workflow.py                 # Quy trình build, smoke test, verify và benchmark 240 lượt đo
 │   ├── make_final_notebook.py            # Script hỗ trợ tạo khung notebook
@@ -206,7 +207,8 @@ python src/scripts/verify_versions.py --ref results/dumps/v0 --test results/dump
 ## 8. Quy trình benchmark và profiling
 
 ### Bộ dữ liệu thực nghiệm
-Thực hiện trên 4 bộ ảnh tự chụp ở các bối cảnh khác nhau:
+- **Link bộ dữ liệu (Google Drive):** [Group17 Dataset (Google Drive)](https://drive.google.com/drive/folders/1ypQ_O0SqCk4hoQjxOK63bmeni0P43rm8?usp=sharing)
+- Thực hiện trên 4 bộ ảnh tự chụp ở các bối cảnh khác nhau:
 1. **`bedroom`:** Cảnh phòng ngủ trong nhà, nhiều góc cạnh và vật thể có kết cấu rõ.
 2. **`classroom`:** Phòng học E305, nhiều dãy bàn ghế có họa tiết lặp lại.
 3. **`sky`:** Cảnh đô thị nhìn từ tầng 11 KTX Khu B, phần bầu trời rộng, chi tiết tập trung ở dãy nhà phía dưới.
@@ -280,7 +282,7 @@ Chương trình in thông tin GPU, kích thước ảnh, số lượng keypoints
 - `results/stitch_profile_v{1,2,3}.nsys-rep`: Dữ liệu profiling từ NVIDIA Nsight Systems.
 
 ### 10.2 Video thuyết trình (YouTube Unlisted)
-- **Link YouTube (Unlisted, 20-30 phút):** [Video thuyết trình đồ án cuối kỳ CSC14120 - Nhóm 17 TriCore](https://youtu.be/placeholder)
+- **Link YouTube (Unlisted, 20-30 phút):** [Video thuyết trình đồ án cuối kỳ CSC14120 - Nhóm 17 TriCore](https://youtu.be/dzL_OEtRWUw?si=iVHyPDxDQV65rRBV)
   - *Phần 1 (4-6 phút):* Tổng quan bài toán và phương pháp tiếp cận 6 giai đoạn.
   - *Phần 2 (6-9 phút):* Demo chạy trực tiếp V0, V1, V2, V3 trên Google Colab Tesla T4.
   - *Phần 3 (6-9 phút):* Phân tích kết quả benchmark 240 lượt đo, bảng speedup và profiling Nsight Systems.
