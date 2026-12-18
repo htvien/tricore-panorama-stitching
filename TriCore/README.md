@@ -33,7 +33,7 @@ Hệ thống được xây dựng qua 4 phiên bản kế thừa liên tiếp, g
 ## 3. Cấu trúc thư mục dự án
 
 ```text
-Group17_FinalTerm/
+TriCore/
 ├── Group17_FinalTerm.pdf                 # Bản xuất PDF lưu trữ của báo cáo Notebook
 ├── Group17_FinalTerm_Slides.pdf          # Slide thuyết trình đồ án cuối kỳ
 ├── notebook/
@@ -277,7 +277,7 @@ Chương trình in thông tin GPU, kích thước ảnh, số lượng keypoints
 - `results/stitch_profile_v{1,2,3}.nsys-rep`: Dữ liệu profiling từ NVIDIA Nsight Systems.
 
 ### 10.2 Video thuyết trình (YouTube Unlisted)
-- **Link YouTube (Unlisted, 20-30 phút):** [Video thuyết trình đồ án cuối kỳ CSC14120 - Nhóm 17 TriCore](https://youtu.be/dzL_OEtRWUw?si=iVHyPDxDQV65rRBV)
+- **Link YouTube (Unlisted, 20-30 phút):** [Video thuyết trình đồ án cuối kỳ CSC14120 - Nhóm 17 TriCore](https://youtu.be/gunQeJKifNE)
   - *Phần 1 (4-6 phút):* Tổng quan bài toán và phương pháp tiếp cận 6 giai đoạn.
   - *Phần 2 (6-9 phút):* Demo chạy trực tiếp V0, V1, V2, V3 trên Google Colab Tesla T4.
   - *Phần 3 (6-9 phút):* Phân tích kết quả benchmark 240 lượt đo, bảng speedup và profiling Nsight Systems.
@@ -291,7 +291,7 @@ Toàn bộ báo cáo, bảng số liệu, biểu đồ speedup, thư viện ản
 
 Các bước thực hiện:
 1. Mở [Google Colab](https://colab.research.google.com/) và chọn GPU (**Runtime $\rightarrow$ Change runtime type $\rightarrow$ T4 GPU**).
-2. Mở tệp `notebook/Group17_FinalTerm.ipynb` và chọn **Runtime $\rightarrow$ Run all** (Cell 1 tự động tải mã nguồn từ GitHub hoặc cho phép tải lên `Group17_FinalTerm.zip` nếu chạy ngoại tuyến).
+2. Mở tệp `notebook/Group17_FinalTerm.ipynb` và chọn **Runtime $\rightarrow$ Run all** (Cell 1 tự động tải mã nguồn từ GitHub hoặc cho phép tải lên `TriCore.zip` / `Group17_FinalTerm.zip` nếu chạy ngoại tuyến).
 3. Quá trình biên dịch `nvcc`, kiểm thử hồi quy, đối chiếu độ khớp, chạy 240 lượt benchmark, vẽ biểu đồ và profiling Nsight Systems sẽ tự chạy hoàn tất trong khoảng 10-12 phút.
 
 ---
