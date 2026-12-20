@@ -309,7 +309,7 @@ Các bước thực hiện:
 8. **Barrett, S. (stb).** *`stb_image.h` và `stb_image_write.h`* (chỉ dùng cho đọc/ghi ảnh ngoài vùng đo thời gian).
 
 ### 12.2 Khai báo sử dụng công cụ AI
-Trong quá trình thực hiện đồ án, nhóm có sử dụng các công cụ AI (**ChatGPT, Claude, Gemini, GitHub Copilot**) để hỗ trợ:
+Trong quá trình thực hiện đồ án, nhóm có sử dụng các công cụ AI (**ChatGPT, Claude, Gemini**) để hỗ trợ:
 - Tra cứu kỹ thuật giữ tương đồng số học giữa CPU và GPU (`--fmad=false`, khóa sắp xếp 64-bit Top-$K$ bảo toàn thứ tự phá hòa).
 - Gỡ lỗi vùng biên halo trong Shared Memory, đồng bộ hóa CUDA Streams (`cudaHostRegister`, `cudaEventRecord`) và viết các script kiểm thử, đóng gói tự động (`verify_versions.py`, `final_workflow.py`).
 - Trình bày tài liệu, bảng Markdown và biểu đồ trong notebook.
